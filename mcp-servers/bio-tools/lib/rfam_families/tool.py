@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import re
-import urllib.parse
+
+from mcp_servers_common.pathseg import seg as _seg
 
 from .client import RfamClient, NotFound
 from .records import (
@@ -12,11 +13,6 @@ from .records import (
 )
 
 _ACC_RE = re.compile(r"^RF\d{5}$")
-
-
-def _seg(value) -> str:
-    """Encode one tool argument as a single URL path segment."""
-    return urllib.parse.quote(str(value), safe="")
 
 
 class RfamFamilies:
@@ -68,7 +64,7 @@ class RfamFamilies:
     def get_tree(self, family: str) -> dict:
         """Seed phylogenetic tree (NHX/Newick text)."""
         text = self.client.get_text(f"/family/{_seg(family)}/tree")
-        n_leaves = text.count(":") and len(re.findall(r"[(,]\s*[^(),:]+:", text))
+        n_leaves = text.count(":") and len(re.findall(r"[(,][^(),:]+:", text))
         return {"family": family, "num_leaf_labels": n_leaves,
                 "sha256": sha256_text(text), "tree": text}
 

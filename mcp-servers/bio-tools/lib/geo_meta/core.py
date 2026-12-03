@@ -26,7 +26,7 @@ import os
 import re
 from typing import Any, Optional
 
-from .client import PoliteClient
+from .client import NcbiUnavailableError, PoliteClient
 from .soft import parse_sample_headers, parse_series_header
 
 EUTILS_BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
@@ -214,20 +214,39 @@ def fetch_series(
             client.close()
 
 
+class PartialBatchError(NcbiUnavailableError):
+    """Raised by fetch_series_batch when a series fails as NcbiUnavailableError
+    after at least one came back. ``records`` holds those fetched and
+    ``not_processed`` the accessions left, both sorted by accession."""
+
+    def __init__(self, message: str, records: list[dict[str, Any]],
+                 not_processed: list[str]) -> None:
+        super().__init__(message)
+        self.records = records
+        self.not_processed = not_processed
+
+
 def fetch_series_batch(
     accessions: list[str], client: Optional[PoliteClient] = None
 ) -> list[dict[str, Any]]:
     """Fetch many GSE series; output is ordered by accession (deterministic).
 
-    Issues 2 + 2*N HTTP requests for N series.
+    Issues 2 + 2*N HTTP requests for N series. Raises PartialBatchError when a
+    series fails as NcbiUnavailableError after one or more came back.
     """
     own_client = client is None
     client = client or PoliteClient()
     try:
         docs = resolve_accessions(client, accessions)
         records = []
-        for acc in sorted(set(accessions)):
-            records.append(fetch_series(acc, client=client, esummary_doc=docs[acc]))
+        todo = sorted(set(accessions))
+        for i, acc in enumerate(todo):
+            try:
+                records.append(fetch_series(acc, client=client, esummary_doc=docs[acc]))
+            except NcbiUnavailableError as exc:
+                if not records:
+                    raise
+                raise PartialBatchError(str(exc), records, todo[i:]) from exc
         return records
     finally:
         if own_client:

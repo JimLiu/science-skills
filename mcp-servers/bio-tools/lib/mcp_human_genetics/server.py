@@ -106,15 +106,17 @@ def gwas_associations_for_variant(rs_id: str,
         rs_id: dbSNP rsID, e.g. ``rs7412`` (APOE) or ``rs699`` (AGT). Must be
             the catalog's current rsID — merged/retired IDs may return zero
             rows rather than an error.
-        max_records: output cap (default 500). Trait-hub variants can carry
-            1000+ associations; rows are server-sorted by p-value ascending,
-            so a capped result is the top-signal prefix.
+        max_records: output cap (default 500, at most 4000). Trait-hub
+            variants can carry 1000+ associations; rows are server-sorted by
+            p-value ascending, so a capped result is the top-signal prefix.
 
     Returns ``{rs_id, api_total, returned, truncated, associations}``.
-    ``api_total`` is the catalog's own total; ``truncated`` flags a capped
-    fetch. Each association row: ``{association_id, p_value,
-    pvalue_mantissa, pvalue_exponent, pvalue_description, or_value, beta,
-    ci_lower, ci_upper, range, risk_frequency, snp_effect_alleles (e.g.
+    ``api_total`` is the catalog's own total. ``truncated`` means fewer rows
+    came back than that: the cap was reached, or time ran out and
+    ``stopped_for_time`` says what to do. Each association row:
+    ``{association_id, p_value, pvalue_mantissa, pvalue_exponent,
+    pvalue_description, or_value, beta, ci_lower, ci_upper, range,
+    risk_frequency, snp_effect_alleles (e.g.
     "rs7412-T"), rs_ids, locations ("chrom:pos"), mapped_genes, efo_traits
     [{efo_id, efo_trait}], bg_efo_traits, reported_trait,
     multi_snp_haplotype, snp_interaction, study_accession_id (GCST...),
@@ -138,11 +140,13 @@ def gwas_associations_for_gene(gene_symbol: str,
             Case-sensitive upstream — pass the canonical uppercase symbol.
             Intergenic variants are mapped to flanking genes, so rows may
             sit outside the gene body.
-        max_records: output cap (default 500); rows are server-sorted by
-            p-value ascending, so a capped result is the top-signal prefix.
+        max_records: output cap (default 500, at most 4000); rows are
+            server-sorted by p-value ascending, so a capped result is the
+            top-signal prefix.
 
     Returns ``{gene_symbol, api_total, returned, truncated, associations}``
-    with the same association row shape as ``gwas_associations_for_variant``.
+    with the same association row shape as ``gwas_associations_for_variant``,
+    and a ``stopped_for_time`` note when the search ran out of time.
     A nonexistent symbol returns ``api_total=0`` (exact-match filter), not
     an error.
     """
@@ -171,12 +175,14 @@ def gwas_associations_for_trait(efo_id: str | None = None,
             efo_trait.
         efo_trait: exact trait LABEL (e.g. ``coronary artery disorder``) —
             convenience alternative when you already know the precise label.
-        max_records: output cap (default 500); rows are server-sorted by
-            p-value ascending, so a capped result is the top-signal prefix.
+        max_records: output cap (default 500, at most 4000); rows are
+            server-sorted by p-value ascending, so a capped result is the
+            top-signal prefix.
 
     Returns ``{efo_id|efo_trait, api_total, returned, truncated,
     associations}`` with the same association row shape as
-    ``gwas_associations_for_variant``. An unknown id/label returns
+    ``gwas_associations_for_variant``, and a ``stopped_for_time`` note when
+    the search ran out of time. An unknown id/label returns
     ``api_total=0``, not an error.
     """
 
@@ -205,11 +211,12 @@ def gwas_search_traits(query: str,
             (MONDO_0005010), "coronary artery calcification" (EFO_0004723)
             etc. The catalog mixes EFO, MONDO, HP and OBA ids — don't assume
             an EFO_ prefix.
-        max_records: output cap (default 500).
+        max_records: output cap (default 500, at most 4000).
 
     Returns ``{query, api_total, returned, truncated, efo_traits}``;
     each row ``{efo_id, efo_trait, uri}``, sorted by label. Count-verified
-    against the catalog's own total when not capped.
+    against the catalog's own total unless ``truncated``: the cap was
+    reached, or time ran out and ``stopped_for_time`` says what to do.
     """
 
 
@@ -234,7 +241,7 @@ def gwas_search_studies(efo_id: str | None = None,
             just one.
         efo_trait: exact trait label alternative to efo_id.
         pubmed_id: PubMed ID of the study's publication, e.g. ``38714703``.
-        max_records: output cap (default 500).
+        max_records: output cap (default 500, at most 4000).
 
     Returns ``{filters, api_total, returned, truncated, studies}``; each
     study row: ``{accession_id (GCST...), disease_trait (author-reported),
@@ -242,8 +249,9 @@ def gwas_search_studies(efo_id: str | None = None,
     replication_sample_size, discovery_ancestry, replication_ancestry,
     genotyping_technologies, platforms, cohort,
     full_summary_stats_available, imputed, gxe}``. Count-verified against
-    the catalog total when not capped. At least one filter is required
-    (the unfiltered catalog is ~90k studies).
+    the catalog total unless ``truncated``: the cap was reached, or time ran
+    out and ``stopped_for_time`` says what to do. At least one filter is
+    required.
     """
     filters: dict[str, Any] = {}
     if efo_id:

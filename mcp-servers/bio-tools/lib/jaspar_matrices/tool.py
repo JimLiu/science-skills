@@ -51,7 +51,9 @@ def get_matrix(client: JasparClient, matrix_id: str) -> dict:
 def matrix_versions(client: JasparClient, base_id: str) -> dict:
     """All versions for a base ID (e.g. 'MA0002'); count-verified."""
     if "." in base_id:
-        base_id = base_id.split(".")[0]
+
+
+        base_id = base_id.split(".")[0] or base_id
     return _walk(client, f"/matrix/{seg(base_id)}/versions/", {})
 
 

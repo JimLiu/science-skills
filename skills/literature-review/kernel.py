@@ -61,9 +61,10 @@ def litrev_openalex_key() -> str:
     `credentials=["OPENALEX_API_KEY"]`, or the credential's name as listed
     under Available Credentials — and the user approved it; an undeclared
     cell has no credential env vars),
-    then the host ask (repl kernel — may prompt the user once; the accepted
-    key is saved). Raises RuntimeError with the host's
-    actionable guidance when no key is available — in an analysis cell that
+    then the host ask (refused in the analysis kernel, where this helper
+    runs; in a repl kernel it may prompt the user once, and with a key stored
+    it raises CredentialNotReturned, which says to declare it on a python
+    cell). Raises RuntimeError with the host's actionable guidance when no key is available — in an analysis cell that
     did not declare the credential, re-run the cell declaring it rather than
     skipping; callers must NOT fall back to anonymous calls."""
     import os
@@ -79,7 +80,12 @@ def litrev_openalex_key() -> str:
 
 
 
-        if type(e).__name__ in ("CredentialUnavailable", "CredentialDeclined"):
+
+        if type(e).__name__ in (
+            "CredentialUnavailable",
+            "CredentialDeclined",
+            "CredentialNotReturned",
+        ):
             raise
         raise RuntimeError(
             "OpenAlex requires a free API key and none reached this cell "
@@ -252,8 +258,31 @@ def litrev_openalex_get(url: str, timeout: float = 15) -> dict | None:
     return None
 
 
-def litrev_get(url: str, timeout: float = 15) -> dict | None:
-    """GET `url` and JSON-decode. One 2s retry on HTTP 429; None on any error."""
+
+
+
+
+
+LITREV_NO_RECORD = ()
+
+
+
+LITREV_CROSSREF_404 = b"Resource not found"
+
+
+def litrev_error_body(e) -> bytes:
+    """The first 1,024 bytes of an HTTPError's body; b"" when it has none or
+    it cannot be read."""
+    try:
+        return e.read(1024) if e.fp is not None else b""
+    except Exception:
+        return b""
+
+
+def litrev_get(url: str, timeout: float = 15) -> dict | tuple | None:
+    """GET `url` and JSON-decode. One 2s retry on HTTP 429. LITREV_NO_RECORD for
+    a 404 whose body starts LITREV_CROSSREF_404, the no-record answer Crossref's
+    forum quotes; None on any other error, a 404 in any other words included."""
     ua = litrev_user_agent(litrev_contact())
     for attempt in (0, 1):
         req = urllib.request.Request(url, headers={"User-Agent": ua})
@@ -264,6 +293,8 @@ def litrev_get(url: str, timeout: float = 15) -> dict | None:
             if e.code == 429 and attempt == 0:
                 time.sleep(2)
                 continue
+            if e.code == 404 and litrev_error_body(e).strip().startswith(LITREV_CROSSREF_404):
+                return LITREV_NO_RECORD
             return None
         except Exception:
             return None
@@ -276,6 +307,14 @@ def quote_doi_path(doi: str) -> str:
     return "/".join(
         urllib.parse.quote(urllib.parse.unquote(seg), safe="") for seg in doi.split("/")
     )
+
+
+def litrev_has_dot_segment(doi: str) -> bool:
+    """True when `doi` has an empty, `.` or `..` path segment. No registration
+    agency uses one, and a server or CDN that normalizes dot segments could make
+    a made-up identifier seem to resolve. The whole string is decoded before it
+    is split, so `%2E%2E` and `a%2F..%2Fb` both show up as a `..` segment."""
+    return any(seg in ("", ".", "..") for seg in urllib.parse.unquote(doi).split("/"))
 
 
 def crossref_year(m: dict) -> int | None:
@@ -342,27 +381,70 @@ def litrev_head(url: str, timeout: float = 10) -> int | None:
     return None
 
 
+
+
+
+LITREV_LIFTS_A_CONCERN = r"\b(removal|retraction|withdrawal) of (an? |the )?(editorial )?expression of concern\b(?=\s*(:|$|for\b|on\b|regarding\b|\(|\[))"
+
+
+def litrev_lifts_a_concern(doi: str) -> bool:
+    """True when the Crossref title and subtitle of `doi` lift an expression of
+    concern, say nothing else of retraction, withdrawal or removal, and don't go
+    on to name the article or paper. False otherwise, and when `doi` can't be
+    looked up or the lookup fails."""
+    if litrev_has_dot_segment(doi):
+        return False
+    try:
+        url = f"https://api.crossref.org/works/{quote_doi_path(doi)}"
+    except UnicodeEncodeError:
+        return False
+    j = litrev_get(url)
+    time.sleep(0.06)
+    m = j.get("message") if isinstance(j, dict) else None
+    m = m if isinstance(m, dict) else {}
+    title = " ".join(t for k in ("title", "subtitle") if isinstance(m.get(k), list) for t in m[k] if isinstance(t, str))
+    rest, lifted = re.subn(LITREV_LIFTS_A_CONCERN, "", title, flags=re.I)
+    return lifted > 0 and re.search(r"retract|withdraw|remov|\band (of )?(the )?(article|paper)\b", rest, re.I) is None
+
+
 def verify_dois(dois: list[str]) -> dict[str, dict]:
     """Resolve each DOI against CrossRef, with a doi.org HEAD fallback for
     DataCite/mEDRA/arXiv DOIs. Returns {doi: {ok, title?, authors?, year?,
-    journal?, retracted?, registry?, error?}} where:
+    journal?, retracted?, retraction_marks?, lifted_marks?, registry?, error?}} where:
       ok=True  — resolves (CrossRef hit, or doi.org 2xx/3xx);
-      ok=False — does NOT resolve (doi.org 404; likely fabricated or typo);
+      ok=False — does NOT resolve (doi.org 404; likely fabricated or typo), or has
+                 an empty or dot segment and was not looked up;
       ok=None  — could not be verified (network/transient/5xx); do not flag as
                  fabricated.
+    `registry` is "non-crossref" only when CrossRef answered 404 in the words of
+    LITREV_CROSSREF_404 and doi.org resolves the DOI. When the CrossRef lookup
+    itself failed and doi.org resolves the DOI, ok=True comes with `error`
+    "retraction status not checked (Crossref lookup failed)" and no `registry`:
+    the DOI may still be CrossRef's, and retracted.
     `retracted` is True/False only on a CrossRef hit; None when the registry
-    is non-CrossRef or the lookup was unverified."""
+    is non-CrossRef, the CrossRef lookup failed, or the lookup was unverified.
+    It is True when the record has an entry of type `retraction` (a partial one
+    too), `withdrawal` or `removal` under `updated-by` (where Crossref marks the
+    article itself) or `update-to` (on the notice), `subtype: retraction`, or a
+    title that starts RETRACTED, WITHDRAWN: or WITHDRAWN ARTICLE:; corrections,
+    errata and expressions of concern in those two fields do not count, nor does a
+    Retraction Watch entry under updated-by, on a paper with an expression of
+    concern there too, whose notice's title only lifts a concern: it says nothing
+    else of retraction, withdrawal or removal, nor goes on to name the article or
+    paper.
+    Crossref can leave an old retraction entry beside a later correction or
+    expression of concern, so read the record before relying on it.
+    `retraction_marks` comes on a CrossRef hit: up to five
+    of the entries that made `retracted` True, each {type, doi, source}, where
+    `doi` is the record at the entry's other end (the notice, when this DOI is
+    the paper). It is empty when the mark is the subtype or the title alone.
+    `lifted_marks` lists, in the same shape, up to five of the entries dropped
+    because their notice lifts a concern."""
     out: dict[str, dict] = {}
     for d in dois:
         d = d.strip()
-
-
-
-
-
-        segs = urllib.parse.unquote(d).split("/")
-        if any(seg in ("", ".", "..") for seg in segs[1:]):
-            out[d] = {"ok": False, "error": "dot-segment in DOI"}
+        if litrev_has_dot_segment(d):
+            out[d] = {"ok": False, "error": "empty or dot segment in DOI"}
             continue
         enc = quote_doi_path(d)
         j = litrev_get(f"https://api.crossref.org/works/{enc}")
@@ -370,11 +452,24 @@ def verify_dois(dois: list[str]) -> dict[str, dict]:
         if j and "message" in j:
             m = j["message"]
             title = (m.get("title") or [""])[0]
-            upd = [u.get("type", "") for u in (m.get("update-to") or [])]
+            marks = []
+            for u in (m.get("update-to") or []) + (m.get("updated-by") or []):
+                kind = str(u.get("type") or u.get("label") or "")
+                if any(w in kind.lower() for w in ("retract", "withdraw", "removal")):
+                    marks.append({"type": kind[:60], "doi": str(u.get("DOI") or "")[:200], "source": str(u.get("source") or "")[:60]})
+
+
+            named = {str(u.get("DOI") or "")[:200] for u in m.get("updated-by") or []}
+            concern = any("concern" in str(u.get("type") or u.get("label") or "").lower() for u in m.get("updated-by") or [])
+            notices = list(dict.fromkeys(k["doi"] for k in marks if concern and k["source"] == "retraction-watch" and k["doi"] and k["doi"] in named))
+            lifted = {n for n in notices[:5] if litrev_lifts_a_concern(n)}
+            lifted_marks = [k for k in marks if k["source"] == "retraction-watch" and k["doi"] in lifted]
+            marks = [k for k in marks if k["source"] != "retraction-watch" or k["doi"] not in lifted]
             retracted = (
-                any("retract" in t.lower() for t in upd)
+                bool(marks)
                 or str(m.get("subtype") or "").lower() == "retraction"
                 or title.upper().startswith("RETRACTED")
+                or re.match(r"\s*WITHDRAWN(\s+ARTICLE)?\s*:", title[:80].upper()) is not None
             )
             out[d] = {
                 "ok": True,
@@ -383,6 +478,8 @@ def verify_dois(dois: list[str]) -> dict[str, dict]:
                 "year": crossref_year(m),
                 "journal": (m.get("container-title") or [""])[0],
                 "retracted": retracted,
+                "retraction_marks": marks[:5],
+                "lifted_marks": lifted_marks[:5],
                 "registry": "crossref",
             }
             continue
@@ -390,7 +487,10 @@ def verify_dois(dois: list[str]) -> dict[str, dict]:
 
         code = litrev_head(f"https://doi.org/{enc}")
         if code is not None and 200 <= code < 400:
-            out[d] = {"ok": True, "registry": "non-crossref", "retracted": None}
+            if j is LITREV_NO_RECORD:
+                out[d] = {"ok": True, "registry": "non-crossref", "retracted": None}
+            else:
+                out[d] = {"ok": True, "error": "retraction status not checked (Crossref lookup failed)", "retracted": None}
         elif code == 404:
             out[d] = {"ok": False}
         else:
@@ -518,14 +618,35 @@ def extract_dois(text: str) -> list[str]:
         d = m.split("</")[0]
         if d.count("<") != d.count(">"):
             d = d.split("<")[0]
-        d = re.sub(r"(?:\*\*|__|[_\]\*>`,;:])+$", "", d)
+        d = d.rstrip("_]*>`,;:")
         if d.endswith("."):
             d = d[:-1]
-        while d.endswith(")") and d.count("(") < d.count(")"):
-            d = d[:-1]
+
+        surplus = d.count(")") - d.count("(")
+        if surplus > 0:
+            d = d[:len(d) - min(surplus, len(d) - len(d.rstrip(")")))]
         if len(d) > 8:
             out.add(d)
     return sorted(out)
+
+
+def litrev_paren_doi(draft: str) -> bool:
+    """True when a markdown link to doi.org in `draft` holds a ( before the ) that
+    ends it, with no white space between. A loop and not a pattern, since a
+    pattern for this takes time that grows with the square of a run of ( and
+    the cube of a run of links that never end."""
+    link = "](https://doi.org/"
+    link_end = re.compile(r"[)\s]")
+    at = draft.find(link)
+    while at >= 0:
+        end = link_end.search(draft, at + len(link))
+        if end is None:
+            return False
+        if end.group() == ")" and "(" in draft[at + len(link):end.start()]:
+            return True
+
+        at = draft.find(link, end.start())
+    return False
 
 
 def style_pass(draft: str, model: str | None = None) -> dict:
@@ -547,7 +668,7 @@ def style_pass(draft: str, model: str | None = None) -> dict:
         issues.append({"code": "HONEST", "note": f"{m.group(0)!r}: drop the framing, write the sentence it was guarding"})
     if re.search(r"(DOIs?\s+(were\s+)?verif|verified against (CrossRef|PubMed)|no retraction|current as of)", draft, re.I):
         issues.append({"code": "PROCNOTE", "note": "process-narration line present; delete it"})
-    if re.search(r"\]\(https://doi\.org/[^)\s]*\([^)\s]*\)", draft):
+    if litrev_paren_doi(draft):
         issues.append({"code": "PARENDOI", "note": "DOI href contains literal ( ); URL-encode as %28 %29 so the markdown link survives simpler renderers"})
     h2 = [ln for ln in draft.split("\n") if ln.startswith("## ")]
     long_h2 = [ln for ln in h2 if len(ln.split()) > 8]

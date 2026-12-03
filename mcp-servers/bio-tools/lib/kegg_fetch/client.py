@@ -12,7 +12,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence
-from urllib.parse import quote
+from mcp_servers_common.pathseg import seg
 
 import requests
 
@@ -101,8 +101,7 @@ class KeggClient:
 
     def find(self, database: str, query: str) -> str:
         """Raw /find/<database>/<query> response (used only for battery freezing)."""
-        db = quote(str(database), safe="")
-        return self._request(f"find/{db}/{quote(str(query), safe='')}").text
+        return self._request(f"find/{seg(database)}/{seg(query)}").text
 
     def get_raw(self, ids: Sequence[str]) -> str:
         """One batched /get call for up to MAX_BATCH entry ids; returns raw flat-file text."""
@@ -114,7 +113,7 @@ class KeggClient:
                 f"KEGG /get accepts at most {MAX_BATCH} entries per call, got {len(ids)}"
             )
         return self._request(
-            "get/" + "+".join(quote(str(i), safe=":") for i in ids)).text
+            "get/" + "+".join(seg(i, safe=":") for i in ids)).text
 
     def get_entries(self, ids: Sequence[str], batch_size: int = MAX_BATCH) -> List[KeggEntry]:
         """Fetch entries in batches of ``batch_size`` (<= 10), preserving input order.

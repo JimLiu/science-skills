@@ -18,8 +18,10 @@ from .client import (
 from .meta import (
     canonical_json,
     extract_study_metadata,
+    fetch_study_payload,
     get_studies_metadata,
     get_study_metadata,
+    is_mtbls_accession,
     list_public_studies,
 )
 from .files import (
@@ -36,9 +38,11 @@ __all__ = [
     "MetaboLightsNotFoundError",
     "canonical_json",
     "extract_study_metadata",
+    "fetch_study_payload",
     "get_studies_metadata",
     "get_study_files",
     "get_study_metadata",
+    "is_mtbls_accession",
     "list_public_studies",
     "search_data_files",
     "__version__",

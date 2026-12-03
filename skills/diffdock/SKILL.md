@@ -36,7 +36,7 @@ Code and weights are MIT (github.com/gcorso/DiffDock).
 ## Running it
 
 ```bash
-cd $DIFFDOCK_REPO   # a clone of github.com/gcorso/DiffDock
+cd "${DIFFDOCK_REPO:?}" || exit 1   # a clone of github.com/gcorso/DiffDock; stops here if unset or missing
 python3 -m inference \
   --config default_inference_args.yaml \
   --protein_path target.pdb \

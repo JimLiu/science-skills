@@ -14,7 +14,6 @@ Every listing walks all JSON:API pages and asserts rows == meta.count.
 
 from __future__ import annotations
 
-import urllib.parse
 from typing import Any
 
 from mcp_servers_common.pathseg import seg
@@ -71,7 +70,7 @@ class DepMapModels:
         ident = model_id_or_name.strip()
         if ident.upper().startswith("SIDM"):
             doc = self.client._get(
-                f"/models/{urllib.parse.quote(ident.upper(), safe='')}",
+                f"/models/{seg(ident.upper())}",
                 {"include": MODEL_INCLUDE})
             if not doc.get("data"):
                 raise CMPError(
@@ -113,7 +112,7 @@ class DepMapModels:
         gene, optionally restricted to one model. Full pagination walk via the
         gene-scoped route (the unscoped 19.5M-row table is not queryable)."""
         gene = self._resolve_gene(gene_symbol)
-        path = f"/genes/{urllib.parse.quote(str(gene['gene_id']), safe='')}/datasets/crispr_ko"
+        path = f"/genes/{seg(gene['gene_id'])}/datasets/crispr_ko"
         params: dict[str, str] = {}
         if model_id:
             spec = [{"name": "model", "op": "has",

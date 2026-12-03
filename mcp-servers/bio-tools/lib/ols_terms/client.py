@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 import requests
 
+from mcp_servers_common.pathseg import seg
 from mcp_servers_common.ratelimit import CappedRetry
 from requests.adapters import HTTPAdapter
 
@@ -29,8 +30,12 @@ class OLSNotFoundError(OLSError):
 
 
 def double_encode_iri(iri: str) -> str:
-    """OLS4 requires term IRIs in URL paths to be double URL-encoded."""
-    return quote(quote(iri, safe=""), safe="")
+    """OLS4 requires term IRIs in URL paths to be double URL-encoded.
+
+    The inner encode goes through pathseg.seg: quote(quote(x)) keeps dots
+    verbatim both times, so an empty or dots-only "IRI" would ride through
+    double encoding unchanged and collapse the term route."""
+    return quote(seg(iri), safe="")
 
 
 @dataclass

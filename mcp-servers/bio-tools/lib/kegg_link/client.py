@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from urllib.parse import quote
-
 import requests
+
+from mcp_servers_common.pathseg import seg
 
 DEFAULT_BASE_URL = "https://rest.kegg.jp"
 USER_AGENT = "bio-tools/kegg-link 0.1.0 (batched /link,/conv,/find client)"
@@ -106,4 +106,4 @@ class KeggClient:
 
     def info(self, database: str = "kegg") -> str:
         """Return the raw /info text for *database* (contains the KEGG release string)."""
-        return self.get_text(f"/info/{quote(str(database), safe='')}")
+        return self.get_text(f"/info/{seg(database)}")

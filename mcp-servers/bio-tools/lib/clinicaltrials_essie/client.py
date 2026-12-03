@@ -8,10 +8,11 @@ wave's build environment standardizes on requests — behavior is identical).
 from __future__ import annotations
 
 import time
-import urllib.parse
 from typing import Any
 
 import requests
+
+from mcp_servers_common.pathseg import seg
 
 BASE_URL = "https://clinicaltrials.gov/api/v2"
 
@@ -153,4 +154,4 @@ class CTGovClient:
         params: dict[str, str] = {}
         if fields:
             params["fields"] = fields
-        return self.get_json(f"/studies/{urllib.parse.quote(str(nct_id), safe='')}", params)
+        return self.get_json(f"/studies/{seg(nct_id)}", params)

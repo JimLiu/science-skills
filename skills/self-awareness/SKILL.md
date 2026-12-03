@@ -116,8 +116,8 @@ artifact_versions.id` for size/type.
 **`execution_log`** — one row per `python`/`r`/`bash`/`repl` cell, in
 order. `id`, `frame_id`, `cell_index` (monotonic), `kernel_id`, `kernel_kind`
 (`analysis`/`operon`), `conda_env`,
-`language`, `source` (exact submitted
-code), `stdout`, `stderr`, `exit_status` (`ok`/`error`/`kernel_died`/
+`language`, `source` (the submitted code; an
+artifact-id marker may name the version the cell read), `stdout`, `stderr`, `exit_status` (`ok`/`error`/`kernel_died`/
 `cancelled`), `error_lineno`, `files_written` (JSON `[{path, sha256}]`),
 `created_at`. This is the ground-truth record of everything you've run.
 
@@ -274,7 +274,7 @@ The `host` object is a Python SDK backed by host-side RPCs. Run
 | `host.compute.create(target)` / `.ledger()` | **`repl`** | Remote jobs — `c.submit_job(...)` then park on `wait_for_notification` (never poll); load the compute skill `compute_details` names |
 | `host.artifacts(...)` | `python` | Filtered artifact search (wraps the join above) |
 | `host.artifact_path(vid)` / `host.artifact_marker(vid)` | `python` | Resolve a version_id to a readable path / marker |
-| `host.lineage[vid]` | `python` | `{code, messages, env, inputs}` for one version |
+| `host.lineage[vid]` | `python` | `{code, messages, env, inputs}` for one version; `messages` (the saved conversation) only in `repl` |
 | `host.llm(prompt_or_list, model=?, ...)` | `python` | Single-turn completion via the host's API client. Omitting `model=` uses the Haiku-class kernel default (via `[llm] kernel_default_model`); for harder reasoning pass `model=host.reasoning_model()` (the Sonnet-class reasoning default via `[llm] kernel_reasoning_model`); `model=host.current_model()` only when the task needs your session's own model level — never hardcode a literal model id (they go stale) |
 | `host.credentials.list()` / `.get(name)` | `python` | User-configured credential metadata |
 | `host.mcp(server, method, **kw)` | **`repl`** | MCP/connector call — only exists in the `repl` tool; pass results to `python`/`r` via `./handoff/*.json` |

@@ -23,12 +23,12 @@ from __future__ import annotations
 
 import json
 import time
-import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any
 
 import requests
 
+from mcp_servers_common.pathseg import seg as _seg
 from mcp_servers_common.ratelimit import retry_after_seconds
 
 
@@ -143,10 +143,9 @@ class PhewebClient:
             f"giving up on {url} after {self.max_retries} attempts: {last_err!r}")
 
 
-def _seg(value: str) -> str:
-    """Percent-encode one REST path segment (model-supplied identifiers must
-    not traverse/inject into the request path)."""
-    return urllib.parse.quote(str(value), safe="")
+
+
+
 
 
 def normalize_variant_id(variant: str) -> str:

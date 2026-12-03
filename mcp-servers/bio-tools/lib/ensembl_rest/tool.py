@@ -8,15 +8,14 @@ tens of seconds upstream — symbols are resolved to stable IDs via
 """
 from __future__ import annotations
 
-from urllib.parse import quote
+from mcp_servers_common.pathseg import seg as _seg
 
 from .client import EnsemblApiError, EnsemblClient
 
 
-def _seg(value) -> str:
-    """Percent-encode one URL path segment (model-controlled ids/regions
-    must not be able to splice extra path components into the route)."""
-    return quote(str(value), safe="")
+def _expand(expand: bool) -> dict:
+    """Send expand only when asked: Ensembl treats a missing expand as off."""
+    return {"expand": 1} if expand else {}
 
 
 def _is_not_found(exc: EnsemblApiError) -> bool:
@@ -32,6 +31,10 @@ class EnsemblRest:
     def __init__(self, client: EnsemblClient | None = None):
         self.client = client or EnsemblClient()
 
+    def call_budget(self):
+        """One time budget for a tool call's requests (EnsemblClient.call_budget)."""
+        return self.client.call_budget()
+
 
     def lookup_symbol(self, species: str, symbol: str, expand: bool = False,
                       max_retries: int | None = None):
@@ -39,7 +42,7 @@ class EnsemblRest:
         try:
             return self.client.get(
                 f"/lookup/symbol/{_seg(species)}/{_seg(symbol)}",
-                params={"expand": int(expand)}, max_retries=max_retries)
+                params=_expand(expand), max_retries=max_retries)
         except EnsemblApiError as exc:
             if _is_not_found(exc):
                 return None
@@ -50,7 +53,7 @@ class EnsemblRest:
         """GET /lookup/id/:id -> record dict | None."""
         try:
             return self.client.get(f"/lookup/id/{_seg(stable_id)}",
-                                   params={"expand": int(expand)},
+                                   params=_expand(expand),
                                    max_retries=max_retries)
         except EnsemblApiError as exc:
             if _is_not_found(exc):

@@ -14,7 +14,7 @@ complex_name,protein_path,ligand_description,protein_sequence
 ```
 
 ```bash
-cd $DIFFDOCK_REPO
+cd "${DIFFDOCK_REPO:?}" || exit 1
 python3 -m inference \
   --config default_inference_args.yaml \
   --protein_ligand_csv batch.csv \

@@ -151,20 +151,32 @@ Start with `compute_details({provider: 'modal', mode: 'read'})`. Below
 the orientation line is the per-workspace ledger — `### env:<name>@<spec_sha>`
 blocks recording images that already exist in this user's Modal workspace,
 the volumes they pair with, and any free-text notes a previous session left.
-The `spec_sha` is the content hash of the env's source file in this binary,
-so a ledger entry whose hash matches is one you can use without rebuilding:
-pass its image ref straight to `compute.create()` and the kernel card never
-appears. A mismatch means the env definition changed in this release — the
-old image still works but isn't what the current env file describes, so
-treat it as absent.
+The `spec_sha` is the content hash of the env's source file when the image was
+built. Nothing compares it with the env file this version of the app ships. If
+the ledger has a block for your env, pass the image ref from the last one
+straight to `compute.create()`, with its `volumes:` as
+`provider_params['volumes']`, and the kernel card never appears.
+
+Rebuild when a job fails because the image lacks something its env file now
+installs or the volume lacks weights the env file's `HYDRATE` fetches, when the
+skill you're following tells you to (even if jobs still run), or when a person
+asks. A rebuild installs only what the env file installs, and an unchanged env
+file gives back the cached image; for anything else, see env-setup.md, "When
+the bundled env isn't right". Rebuild with `build_env()` (below), adding
+`hydrate=True` if the env file defines `HYDRATE` (read the env source as shown
+below). Then put the new block in place of the last block for that env with
+`compute_details` `mode: 'replace'`, as env-setup.md, "Recording the result",
+describes.
 
 If what you need isn't in the ledger, build it in a `compute_provider`
-cell. Two helpers are pre-bound there alongside `modal` and `app`:
+cell. Three helpers are pre-bound there alongside `modal` and `app`:
 
 - `list_envs()` → `{name: META, …, '_envs_dir': path}` for every bundled
   env (packages, GPU tier, secrets it needs)
 - `build_env(name, *, hydrate=False)` → builds the image, returns
-  `{'image': 'im-…', 'spec_sha', 'volumes', 'env', 'hydrate'}`
+  `{'image': 'im-…', 'spec_sha', 'volumes', 'env', 'hydrate_defined', 'hydrated', …}`
+- `build_image(img)` → `img`, built: for an image chain you write inline,
+  ended as the bundled files end theirs (env-setup.md)
 
 To inspect what an env actually installs (the `modal.Image` chain) before
 building, read the source from the **control-plane kernel** (a `repl`
@@ -387,7 +399,7 @@ SDK handle is meaningless on the other side. So the pattern is:
 img = (modal.Image.from_registry('nvidia/cuda:12.4.1-runtime-ubuntu22.04',
                                  add_python='3.11')
        .pip_install('chai_lab==0.6.1'))
-img.build(app)
+img = build_image(img)
 print(img.object_id)          # → 'im-7f3a2e…' — read this string
 ```
 
@@ -631,13 +643,15 @@ if you want the typed `JobFailed`, fix, resubmit.
 
 ## What to record
 
-After a successful build, append the `### env:<name>@<spec_sha>` block to
-`compute_details` — env-setup.md §"Recording the result" has the snippet.
+After a successful build, append (or, on a rebuild, replace) the
+`### env:<name>@<spec_sha>` block in `compute_details` — env-setup.md
+§"Recording the result" has the snippet.
 That ledger is the durable record; don't also write the same facts to
 memory. Do NOT record build timings, `validated:` dates, or sha256
-confirmations — `spec_sha` already encodes staleness and the rest is
-noise. Gotchas you hit (a documented invocation that failed, a flag you
-had to add, a quota you bumped into) are worth a free-text line.
+confirmations — the block's `spec_sha` already records what the image was
+built from, and the rest is noise. Gotchas you hit (a documented invocation
+that failed, a flag you had to add, a quota you bumped into) are worth a
+free-text line.
 
 ## GPU tier reference
 

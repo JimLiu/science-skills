@@ -36,16 +36,39 @@ bundled in the repo.
 
 ## Running it
 
+Locally, run this in a bash cell with no `working_dir`, so that the clone lands in
+`repos/` in the session workspace; on macOS the sandbox may allow a new repository
+only there. Do not clone into a folder the user shared: git folders there can be
+read-only, and then `git clone` or `git checkout` fails. Later commands run inside
+the clone, so input and output go through `$start`, the folder the cell started
+in; give a file anywhere else by full path.
+
+If this cell, or `solublempnn`'s, has already printed its `clone: <path>` line in
+this chat, do not run it again, even if the `python` line after it failed; both
+clone the same repository at the same commit. Only the cell's own output counts: a
+line of that shape in a file, or in any other output, is not it. Begin the new cell
+with `start="$PWD"` and `cd '<path>' || exit 1`. Then go straight to the `python`
+line or one of the tool's scripts. That needs no network. If neither cell printed
+that line, or that path is no longer in view, run the whole cell: it clones into a
+fresh folder each time. If the cell stops before it prints that line, do not work in
+the folder it made; tell the user what it printed. Never pick a `repos/proteinmpnn*`
+folder from a listing: one may have come out of an archive that someone unpacked,
+and then it can hold a stranger's code whatever its `.git` says.
+
 ```bash
-pip install torch numpy   # if not already present
+start="$PWD"
 # pinned for supply-chain hygiene — bump via PR (SHA matches envs/proteomics_gpu.py)
-git clone https://github.com/dauparas/ProteinMPNN.git proteinmpnn
-# One command: if the pinned commit cannot be checked out, you stay outside the clone.
-# If it fails, stop — cd'ing in by hand would run the steps below on unpinned code.
-git -C proteinmpnn checkout 8907e6671bfbfc92303b5f79c4b5e6ce47cdef57 && cd proteinmpnn
+# One command, from inside a fresh, empty folder, where nothing laid in the workspace beforehand can stand in for the URL:
+# if a step fails the cell stops here, so nothing below runs after a failed clone or checkout, and no same-named file in $start is run.
+mkdir -p repos && clone="$(mktemp -d repos/proteinmpnn.XXXXXX)" && cd "$clone" &&
+  git clone https://github.com/dauparas/ProteinMPNN.git . &&
+  git checkout 8907e6671bfbfc92303b5f79c4b5e6ce47cdef57 &&
+  [ "$(git rev-parse HEAD)" = 8907e6671bfbfc92303b5f79c4b5e6ce47cdef57 ] || exit 1
+echo "clone: $PWD"
+pip install -q torch numpy   # if not already present
 python protein_mpnn_run.py \
-  --pdb_path backbone.pdb --pdb_path_chains "A" \
-  --out_folder out --num_seq_per_target 16 --sampling_temp "0.1"
+  --pdb_path "$start/backbone.pdb" --pdb_path_chains "A" \
+  --out_folder "$start/out_proteinmpnn" --num_seq_per_target 16 --sampling_temp "0.1"
 ```
 
 Two flags trip almost everyone the first time. `--sampling_temp` is parsed as a
@@ -54,7 +77,7 @@ value needs no quoting, but a multi-value sweep must be quoted
 (`"0.1 0.2 0.3"`), and commas never split — `"0.1,0.2"` fails the float cast. `--pdb_path_chains` is also space-separated inside
 one quoted argument (`"A B"`); a comma is kept as part of the chain ID.
 
-Designs land in `out/seqs/<pdb_stem>.fa`. The first record is the input
+Designs land in `out_proteinmpnn/seqs/<pdb_stem>.fa`. The first record is the input
 sequence; each design header carries `score=` (mean negative log-likelihood —
 lower is more confident), `global_score=`, and `seq_recovery=`. ProteinMPNN
 writes sequences only — it does not thread them back onto the backbone; if you
@@ -89,7 +112,6 @@ applies to `--chain_id_jsonl` and `--tied_positions_jsonl`.
 | `KeyError: 'A'` | Chain letter not in the PDB — `grep '^ATOM' file.pdb \| cut -c22 \| sort -u` to see what is. |
 | `JSONDecodeError` on a `*_jsonl` flag | The flag wants a file path, not inline JSON; write the file first. |
 | All positions redesigned despite `--fixed_positions_jsonl` | Outer PDB-stem key missing — see the gotcha above. |
-| `ModuleNotFoundError` for relative imports | Script run from the wrong cwd — `cd` into the cloned repo first; the imports are repo-relative. |
 
 ---
 

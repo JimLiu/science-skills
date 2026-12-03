@@ -19,11 +19,24 @@ from __future__ import annotations
 
 import csv
 import io
-import urllib.parse
 from typing import Any
+
+from mcp_servers_common.pathseg import seg
 
 from .client import BioStudiesClient, BioStudiesError
 from .flatten import _iter_files
+
+
+def _path_segments(path: str) -> str:
+    """Encode a declared file path for the files endpoint, one segment at a
+    time. File paths come from the study submission JSON — submitter-authored
+    content, a different trust domain from the tool caller — and
+    quote(safe='/') keeps dots verbatim, so a declared path like '../../x'
+    would re-root the GET after client-side dot-segment removal. seg() on
+    each component rejects empty, '.' and '..' components; real nested paths
+    pass through with their slashes."""
+    return "/".join(seg(component) for component in str(path).split("/"))
+
 
 FILES_BASE_URL = "https://www.ebi.ac.uk/biostudies/files"
 
@@ -55,7 +68,7 @@ def get_experiment_files(
     record so callers — and the accuracy gate — can compare).
     """
     client = client or BioStudiesClient()
-    acc = urllib.parse.quote(str(accession), safe="")
+    acc = seg(accession)
     raw = client.get_json(f"studies/{acc}")
     info = client.get_json(f"studies/{acc}/info")
 
@@ -65,9 +78,16 @@ def get_experiment_files(
     )
     http_base = info.get("httpLink")
     for rec in files:
+
+
+
+
+        try:
+            encoded = _path_segments(rec["path"]) if rec["path"] else None
+        except ValueError:
+            encoded = None
         rec["download_url"] = (
-            f"{FILES_BASE_URL}/{acc}/{urllib.parse.quote(rec['path'], safe='/')}"
-            if rec["path"] else None
+            f"{FILES_BASE_URL}/{acc}/{encoded}" if encoded else None
         )
 
     return {
@@ -131,7 +151,7 @@ def get_experiment_samples(
     the declared size from the submission JSON is checked BEFORE downloading.
     """
     client = client or BioStudiesClient()
-    acc = urllib.parse.quote(str(accession), safe="")
+    acc = seg(accession)
     raw = client.get_json(f"studies/{acc}")
     sdrf_files = [
         _file_record(f) for f in _iter_files(raw.get("section", {}) or {})
@@ -148,7 +168,7 @@ def get_experiment_samples(
             f"SDRF {sdrf['path']} is {declared} bytes (> max_sdrf_bytes="
             f"{max_sdrf_bytes}); raise the cap explicitly to proceed")
 
-    url = f"{FILES_BASE_URL}/{acc}/{urllib.parse.quote(sdrf['path'], safe='/')}"
+    url = f"{FILES_BASE_URL}/{acc}/{_path_segments(sdrf['path'])}"
     text = client.get_text(url)
     parsed = parse_sdrf(text)
     return {

@@ -223,6 +223,8 @@ No card appears when the user has already allowed that kind of call for
 this conversation, project, or always. Scope notes:
 
 - `host.agents.switch(name)` — per-target; Allow covers this name only
+- `host.agents.attach_skill` / `detach_skill` on `REVIEWER` — one card per
+  call, whatever was allowed before
 - `host.agents.update(name, {"name": ...})` (rename) — per-target
 - `host.agents.delete(name)` / `host.skills.delete(name)` — **one card
   per project**: the first delete shows a card; "Allow for this project"
@@ -430,12 +432,15 @@ names — nothing author-written runs at load time. Allowed at the top level:
   constants with an explicit `is None` check: `def f(url=None):` then
   `if url is None: url = MY_CONSTANT` (not `url = url or MY_CONSTANT`,
   which also replaces `0`, `""`, `[]`).
-- `import` / `from … import name` (no `*`). Defer third-party imports to
-  inside function bodies — the skeleton `python` env ships stdlib + a small
-  starter set (numpy, pandas, scipy, matplotlib, seaborn, pillow and, on newer
-  installs, requests), so e.g. `import httpx` at module scope surfaces a load
-  error on every fresh kernel. Import errors don't fail the skill load; the
-  agent sees the traceback and can `manage_packages` then re-load.
+- `import` / `from … import name` (no `*`, and no module that runs as a
+  program: `x.__main__`, `antigravity`, or any module whose top-level package
+  is named `test` or `idlelib` in any letter case, even your own). Defer
+  third-party imports to inside function bodies — the skeleton `python` env
+  ships stdlib + a small starter set (numpy, pandas, scipy, matplotlib,
+  seaborn, pillow and, on newer installs, requests), so e.g. `import httpx` at
+  module scope surfaces a load error on every fresh kernel. Import errors don't
+  fail the skill load; the agent sees the traceback and can `manage_packages`
+  then re-load.
 - Assignment of a **literal** constant to a plain name (e.g. `VERSION = "1"`,
   `LIMITS = (1, 2, 3)`). Computed values like `os.path.join(...)` are
   rejected — move them into a function body.
@@ -449,6 +454,13 @@ are reserved by the loader and cannot be bound at the top level (use
 rejected — sidecar names are mirrored into the session globals, so prefix
 helpers instead (`open_table`, not `open`). Function **bodies** are not
 restricted — they run only when the agent calls them in a `python` cell.
+
+In a `kernel.R`, a name that base R has is rejected. One that another package
+has (`filter`, `select`, `sd`) stays the package's wherever that package is
+attached, and your helper answers to its alias (`<skill>__filter`): give
+helpers names of their own. S3 methods are used for classes that are yours
+alone, not for another package's (`head.data.frame`); for a generic of a
+package, attach it with `library()` in the file.
 
 Keep `kernel.py` small and self-contained (same guidance applies to
 `kernel.R`). If a helper wants more than ~100 lines, trim it to the core
@@ -471,12 +483,12 @@ def run_pipeline(cfg_path):
                           capture_output=True, text=True, check=True).stdout
 ```
 
-`__file__` is not set (sidecars share one kernel namespace, so a global
-`__file__` would point at whichever skill loaded last). `co_filename` is
+`__file__` is not set (each sidecar runs in a namespace of its own, and the
+loader sets none there). `co_filename` is
 per-function and normally points at this skill's on-disk `kernel.py`; in
-rare cases (e.g. when the loader can't resolve the skill dir on disk) it
-falls back to the bare name `"kernel.py"` — hence the `if not here` guard
-above.
+rare cases (e.g. when the loader can't resolve the skill dir on disk) it is
+the placeholder `"<kernel.py>"`, which has no folder part — hence the
+`if not here` guard above.
 
 The runtime exports `PYTHONSAFEPATH=1`, which the `subprocess.run` child
 inherits — so `python scripts/pipeline.py` does NOT put `scripts/` on the

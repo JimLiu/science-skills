@@ -20,8 +20,9 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
-from .client import (PAGE_ALL, CBioPortalClient, CBioPortalError, NotFound,
-                     seg)
+from mcp_servers_common.pathseg import seg
+
+from .client import PAGE_ALL, CBioPortalClient, CBioPortalError, NotFound
 from .records import (shape_clinical_attribute, shape_cna, shape_mutation,
                       shape_profile, shape_study_detail, shape_study_row)
 

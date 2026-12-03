@@ -284,10 +284,12 @@ whichever of the two holds Electron.
   frameworks (`Contents/Frameworks/{Squirrel,Mantle,ReactiveObjC}.framework`
   in the Electron bundle; linked by `Electron Framework`, so they ride in the
   bundle and are signed with it) and they are NOT Chromium `third_party/`
-  entries, so `LICENSES.chromium.html` does not cover them — their
-  attribution is carried here. A flat app that is signed for release updates
-  itself through Squirrel.Mac, which Electron's `autoUpdater` loads; a nested
-  shell never touches `autoUpdater`, and there the frameworks ship solely as
+  entries, so their attribution is carried here. Where the Electron
+  release's Squirrel.Mac includes Sparkle's BinaryDelta code and bsdiff,
+  `LICENSES.chromium.html` carries their notices under "Squirrel".
+  A flat app that is signed for release updates itself through Squirrel.Mac,
+  which Electron's `autoUpdater` loads; a nested shell never touches
+  `autoUpdater`, and there the frameworks ship solely as
   Electron's link-time macOS dependencies. The MIT License text
   that governs them appears with the MIT entries above.
 

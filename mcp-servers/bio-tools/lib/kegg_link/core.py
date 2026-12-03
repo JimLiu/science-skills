@@ -14,7 +14,7 @@ silently disappearing as they do in the raw flat text.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from urllib.parse import quote
+from mcp_servers_common.pathseg import seg
 
 from .client import KeggClient
 
@@ -187,8 +187,8 @@ def _run_two_column_op(
 
     raw_records: list[dict] = []
     for batch_index, batch in enumerate(chunk_ids(ordered_ids, batch_size)):
-        path = (f"/{op}/{quote(str(target_db), safe='')}/"
-                + "+".join(quote(str(i), safe=":") for i in batch))
+        path = (f"/{op}/{seg(target_db)}/"
+                + "+".join(seg(i, safe=":") for i in batch))
         text = client.get_text(path)
         result.request_paths.append(path)
         for left, right in parse_two_column(text):
@@ -249,7 +249,7 @@ def find(client: KeggClient, database: str, query: str) -> list[dict]:
     Useful for resolving names (e.g. compound names) to KEGG IDs before /link.
     The query is URL-path safe-encoded by requests; spaces are allowed.
     """
-    path = f"/find/{quote(str(database), safe='')}/{quote(query, safe='')}"
+    path = f"/find/{seg(database)}/{seg(query)}"
     text = client.get_text(path)
     return parse_find(text)
 

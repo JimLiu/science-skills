@@ -54,8 +54,8 @@ relay it; in the wrong mode they refuse with a teaching error naming the
 setting (existing endpoints of the unarmed leg keep dispatching — only NEW
 registrations refuse). **Disconnecting is a full teardown**: every active
 local service is stopped via its approved stop script and every
-registration (local AND hosted) is removed; caches stay on disk; a failing
-stop keeps that one row, FAILED. The "Local machine GPU" toggle never
+registration (local AND hosted) is removed; caches stay on disk; an endpoint
+that can't be stopped is kept. The "Local machine GPU" toggle never
 gates registration — it governs cell GPU access only; the approval card is
 the per-registration gate.
 
@@ -91,9 +91,13 @@ service's own logs live while it starts.
 
 `register()` **always cards the user** (scripts verbatim, port, service dir,
 credential name). One exception: a **byte-identical** re-registration is
-silent — same bytes are approved forever; any byte change re-cards. The
-registration stays inspectable under Customize → Compute. Re-registering to
-fix scripts: **reuse the existing url** — never call `free_port()` again
+silent — same bytes are approved for good; any byte change re-cards. (Calls
+can say that an endpoint's scripts aren't approved: after an update or a move
+of the data folder, because they changed, or because it came with a data
+folder from somebody else. Tell the user that. If they say it's theirs, call
+`register(name)` with its name alone: a card asks for a yes to the scripts it
+has. Nothing is run, and what runs goes on.) The registration stays
+inspectable under Customize → Compute. Re-registering to fix scripts: **reuse the existing url** — never call `free_port()` again
 (the port is the endpoint's stable mutex).
 
 ## Remote endpoints — upstream APIs (no lifecycle)
@@ -204,7 +208,7 @@ A failed start/stop flips the endpoint **FAILED** (transcript on the
 endpoint panel — never echoed into cell errors; ask the user to read it
 there) and your cell errors with the daemon's one-line cause. FAILED is
 **sticky**: further cells fail fast until the user presses Stop or you
-re-register (byte-identical re-register also clears it). If a stop is stuck
+re-register (byte-identical or by name alone also clears it). If a stop is stuck
 (exit 0 but the port never frees), removal is refused while the port is
 bound — recover out-of-band; the daemon absorbs the freed port on its next
 probe. A first-ever cold start downloads image + weights — minutes, once;

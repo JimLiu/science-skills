@@ -26,6 +26,16 @@ from .client import MetaboLightsClient
 _ACCESSION_RE = re.compile(r"^MTBLS\d+$")
 
 
+def is_mtbls_accession(value: str) -> bool:
+    """Shape check for a MetaboLights accession (after strip().upper()).
+
+    Only ``MTBLS<digits>`` can name a public study; anything else must not
+    be interpolated into the ``studies/public/study/{acc}`` route (quote()
+    keeps dots verbatim and HTTP clients collapse dot-segments, so "." or
+    ".." would re-target the request onto the parent route)."""
+    return bool(_ACCESSION_RE.match(value))
+
+
 
 
 
@@ -130,11 +140,18 @@ def extract_study_metadata(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 
-def get_study_metadata(accession: str, client: Optional[MetaboLightsClient] = None
-                       ) -> Dict[str, Any]:
-    """Fetch one study and return its structured metadata record."""
+def fetch_study_payload(accession: str,
+                        client: Optional[MetaboLightsClient] = None,
+                        ) -> tuple:
+    """The validated fetch path: regex-gate the accession, fetch the raw ISA
+    payload, and check the payload's self-identification against the request.
+
+    Returns ``(payload, record)``. Both ``get_study_metadata`` and the
+    omics-archives server tool route through this, so the accession is
+    shape-proven (^MTBLS\\d+$) before it is interpolated into the route and
+    a mis-routed response cannot be silently returned as the wrong study."""
     accession = accession.strip().upper()
-    if not _ACCESSION_RE.match(accession):
+    if not is_mtbls_accession(accession):
         raise ValueError(f"not a MetaboLights accession: {accession!r}")
     client = client or MetaboLightsClient()
     payload = client.get_json(f"studies/public/study/{accession}")
@@ -144,6 +161,13 @@ def get_study_metadata(accession: str, client: Optional[MetaboLightsClient] = No
         raise ValueError(
             f"requested {accession} but payload identifies as {record['accession']}"
         )
+    return payload, record
+
+
+def get_study_metadata(accession: str, client: Optional[MetaboLightsClient] = None
+                       ) -> Dict[str, Any]:
+    """Fetch one study and return its structured metadata record."""
+    _payload, record = fetch_study_payload(accession, client=client)
     return record
 
 

@@ -28,7 +28,6 @@ tools.
 from __future__ import annotations
 
 import time
-import urllib.parse
 from typing import Any
 
 import requests
@@ -52,15 +51,6 @@ class CBioPortalError(RuntimeError):
 
 class NotFound(CBioPortalError):
     """The API reported the requested entity does not exist (HTTP 404)."""
-
-
-def seg(value: Any) -> str:
-    """Percent-encode one URL path segment (fleet convention: quote safe='').
-
-    Every caller-controlled identifier interpolated into a request path goes
-    through this — nothing can smuggle '/', '?', '#' or '..' into the route.
-    """
-    return urllib.parse.quote(str(value), safe="")
 
 
 class CBioPortalClient:

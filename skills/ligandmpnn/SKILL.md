@@ -36,14 +36,39 @@ for batched campaigns.
 
 ## Running it
 
+Locally, run this in a bash cell with no `working_dir`, so that the clone lands in
+`repos/` in the session workspace; on macOS the sandbox may allow a new repository
+only there. Do not clone into a folder the user shared: git folders there can be
+read-only, and then `git clone` or `git checkout` fails. Later commands run inside
+the clone, so input and output go through `$start`, the folder the cell started
+in; give a file anywhere else by full path.
+
+If this cell has already printed its `clone: <path>` line in this chat, do not run
+it again. Only the cell's own output counts: a line of that shape in a file, or in
+any other output, is not it. Begin the new cell with `start="$PWD"` and
+`cd '<path>' || exit 1`, then go on from the line after the `echo`. If the
+checkpoint check passed there (the cell got as far as `python run.py`), leave out
+`bash get_model_params.sh`, but run the check again before `python run.py` or
+another of the tool's scripts: it is quick. Then nothing needs the network, unless
+pip has to fetch its packages again. If the line was never printed, or that path is
+no longer in view, run the whole cell: it clones into a fresh folder each time. If
+the cell stops before it prints that line, do not work in the folder it made; tell
+the user what it printed. Never pick a `repos/ligandmpnn*` folder from a listing:
+one may have come out of an archive that someone unpacked, and then it can hold a
+stranger's code whatever its `.git` says.
+
 ```bash
-# niche deps + SHA pinned for supply-chain hygiene — bump via PR. SHA matches env-setup.md
-# Pattern (a); torch/numpy left unpinned (already in the local kernel — pinning would downgrade).
-pip install torch numpy biopython==1.87 ProDy==2.6.1 ml_collections==1.1.0 dm-tree==0.1.10
-git clone https://github.com/dauparas/LigandMPNN.git ligandmpnn
-# One command: if the clone or the pinned checkout fails the cell stops here — do not
-# cd in by hand then: the steps below would run on unpinned code.
-git -C ligandmpnn checkout 26ec57ac976ade5379920dbd43c7f97a91cf82de && cd ligandmpnn || exit 1
+start="$PWD"
+# SHA pinned for supply-chain hygiene — bump via PR. SHA and the pip pins below match env-setup.md Pattern (a).
+# One command, from inside a fresh, empty folder, where nothing laid in the workspace beforehand can stand in for the URL:
+# if a step fails the cell stops here, so nothing below runs after a failed clone or checkout, and no same-named file in $start is run.
+mkdir -p repos && clone="$(mktemp -d repos/ligandmpnn.XXXXXX)" && cd "$clone" &&
+  git clone https://github.com/dauparas/LigandMPNN.git . &&
+  git checkout 26ec57ac976ade5379920dbd43c7f97a91cf82de &&
+  [ "$(git rev-parse HEAD)" = 26ec57ac976ade5379920dbd43c7f97a91cf82de ] || exit 1
+echo "clone: $PWD"
+# torch/numpy left unpinned (already in the local kernel — pinning would downgrade).
+pip install -q torch numpy biopython==1.87 ProDy==2.6.1 ml_collections==1.1.0 dm-tree==0.1.10
 # repo pins numpy 1.23; the np.int alias is gone in >=1.24 (python, not sed -i: the same on macOS and Linux)
 python -c "import re, pathlib; p = pathlib.Path('openfold/np/residue_constants.py'); p.write_text(re.sub(r'np\.int\b', 'np.int64', p.read_text()))"
 bash get_model_params.sh ./model_params
@@ -88,8 +113,8 @@ EOF
 python run.py \
   --model_type ligand_mpnn \
   --checkpoint_ligand_mpnn ./model_params/ligandmpnn_v_32_010_25.pt \
-  --pdb_path complex.pdb \
-  --out_folder out \
+  --pdb_path "$start/complex.pdb" \
+  --out_folder "$start/out_ligandmpnn" \
   --batch_size 8 --number_of_batches 4 \
   --temperature 0.1 \
   --fixed_residues "A45 A46 A47 A48"
@@ -157,8 +182,8 @@ not trust the sequences.
 | `ModuleNotFoundError: No module named 'tree'` | `pip install dm-tree==0.1.10` — the vendored openfold imports it unconditionally. |
 | `module 'numpy' has no attribute 'int'` | Run the numpy patch line (the `python -c` one-liner above) on `openfold/np/residue_constants.py`, or pin `numpy<1.24` (py≤3.11 only). |
 | `error: command 'clang' failed` while `pip install ProDy` | See the ProDy gotcha above — `apt_install("build-essential")` and `env({"CC":"gcc","CXX":"g++"})`. |
-| `FileNotFoundError` for `model_params/...` | Checkpoints not fetched (or set aside by the check as `*.rejected`, `*.rejected.1`, …) — run `bash get_model_params.sh ./model_params` from inside the clone, then the verification block above, before `run.py`. |
-| `checkpoint digest mismatch or missing: [...]` | A `.pt` is missing or did not match its pinned sha256 (truncated download, or the file changed upstream; a mismatched copy is renamed to `*.rejected` — or `*.rejected.1`, … if that name is taken — not deleted) — rerun `bash get_model_params.sh ./model_params` and then the verification block, before `run.py`; if it persists, stop and report it rather than loading the file. On a Mac without `wget`, `get_model_params.sh` itself fetches nothing (install wget first). |
+| `FileNotFoundError` for `model_params/...` | Checkpoints not fetched (or set aside by the check as `*.rejected`, `*.rejected.1`, …) — run `bash get_model_params.sh ./model_params` from inside the clone (begin that cell as the "Running it" section says), then the verification block above, before `run.py`. |
+| `checkpoint digest mismatch or missing: [...]` | A `.pt` is missing or did not match its pinned sha256 (truncated download, or the file changed upstream; a mismatched copy is renamed to `*.rejected` — or `*.rejected.1`, … if that name is taken — not deleted) — from inside the clone (begin that cell as the "Running it" section says), rerun `bash get_model_params.sh ./model_params` and then the verification block, before `run.py`; if it persists, stop and report it rather than loading the file. On a Mac without `wget`, `get_model_params.sh` itself fetches nothing (install wget first). |
 
 ---
 

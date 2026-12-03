@@ -4,19 +4,22 @@ the NHGRI-EBI GWAS Catalog REST API v2.
 Paged list routes (/associations, /studies, /efo-traits) expose the API's own
 ``page.totalElements``; every walk here either completes and verifies the
 retrieved row count against that total (mismatch raises ``CountMismatch``)
-or stops at the caller's cap and reports ``truncated=True`` alongside
-``api_total`` — silent truncation is impossible.
+or stops early and reports ``truncated=True`` alongside ``api_total`` — silent
+truncation is impossible. It stops early at the caller's cap, at MAX_PAGES, or
+when its time runs out after the first page; in that last case the result also
+carries ``stopped_for_time``, a sentence that says so.
 
 Association walks are server-sorted by p-value ascending, so a capped result
 is the "most significant first" prefix of the full set.
 """
 from __future__ import annotations
 
+import functools
 from typing import Any
 
 from mcp_servers_common.pathseg import seg as _seg
 
-from .client import GwasClient
+from .client import GwasApiError, GwasClient, OutOfTime
 
 PAGE_SIZE = 500
 MAX_PAGES = 8
@@ -38,8 +41,13 @@ ALLOWED_FILTERS: dict[str, frozenset[str]] = {
 
 
 
+TABLE_SIZE_FLOOR = {"/associations": 1_000_000, "/studies": 90_000}
 
-WHOLE_TABLE_GUARDED = frozenset({"/associations", "/studies"})
+
+
+
+
+WHOLE_TABLE_GUARDED = frozenset(TABLE_SIZE_FLOOR)
 
 
 class CountMismatch(RuntimeError):
@@ -47,8 +55,8 @@ class CountMismatch(RuntimeError):
 
 
 class FilterIgnored(RuntimeError):
-    """A filter was sent but the API returned ~the whole table — the v2 API
-    silently ignores unrecognized params, so the filter was not honored."""
+    """A filter was sent but the total is ~the whole table (or, with no live
+    size, its floor): the v2 API silently ignores unrecognized params."""
 
 
 def _lean_trait_list(traits: list | None) -> list[dict[str, Any]]:
@@ -129,6 +137,15 @@ def flatten_efo_trait(rec: dict) -> dict[str, Any]:
             "uri": rec.get("uri")}
 
 
+def _one_budget(walk):
+    """Run a walk's requests inside one time budget (GwasClient.call_budget)."""
+    @functools.wraps(walk)
+    def run(self, *args, **kwargs):
+        with self.client.call_budget():
+            return walk(self, *args, **kwargs)
+    return run
+
+
 class GwasCatalog:
     """High-level GWAS Catalog v2 interface with honest page walks."""
 
@@ -141,33 +158,41 @@ class GwasCatalog:
 
 
     def _route_total(self, path: str) -> int:
-        """Unfiltered table size for a route (1-row probe, cached per
-        instance) — the reference for the whole-table tripwire. Returns 0
-        (UNcached) when the probe body lacks a positive ``totalElements``, so
-        a malformed/empty probe never poisons the tripwire: caching 0 would
-        make ``api_total >= 0.9 * 0`` always true and raise FilterIgnored for
-        every filtered query for the life of this lru_cache singleton.
-        Callers skip the guard when this is <= 0."""
+        """Unfiltered table size of a guarded route, the whole-table
+        tripwire's reference: a 1-row probe, cached per instance. If the probe
+        fails, is not sent because less than a whole try's time is left, or
+        answers with no positive ``totalElements``, returns the route's floor
+        instead, uncached so the next search asks."""
         if path not in self._route_totals:
-            payload = self.client.get_json(path, params={"size": 1, "page": 0})
+            try:
+
+
+                payload = self.client.get_json(
+                    path, params={"size": 1, "page": 0}, whole_try=True)
+            except GwasApiError:
+                return TABLE_SIZE_FLOOR[path]
             total = (payload.get("page") or {}).get("totalElements", 0)
             if not isinstance(total, int) or total <= 0:
-                return 0
+                return TABLE_SIZE_FLOOR[path]
             self._route_totals[path] = total
         return self._route_totals[path]
 
+    @_one_budget
     def _walk(self, path: str, embed_key: str, params: dict[str, Any],
               max_records: int, sort: dict[str, str] | None = None
-              ) -> tuple[list[dict], int, bool]:
-        """Walk a paged v2 route. Returns (rows, api_total, truncated).
+              ) -> tuple[list[dict], dict[str, Any]]:
+        """Walk a paged v2 route. Returns (rows, head); head holds api_total,
+        returned and truncated, plus stopped_for_time if time ran out.
 
         Filter names must be on the live-verified ``ALLOWED_FILTERS`` list
         (the v2 API silently ignores unknown params). On identifier-filtered
         routes, a filtered total approaching the unfiltered table size
         raises ``FilterIgnored`` instead of returning the globally
-        top-significant rows as false matches. When the walk completes (not
-        capped), the row count is verified against the API's own total; a
-        mismatch raises CountMismatch.
+        top-significant rows as false matches. When the walk completes, the
+        row count is verified against the API's own total; a mismatch raises
+        CountMismatch. OutOfTime is raised if time runs out on the first page;
+        later, the rows fetched so far return with a ``stopped_for_time``
+        sentence.
         """
         if max_records < 1:
             raise ValueError("max_records must be >= 1")
@@ -180,25 +205,45 @@ class GwasCatalog:
                 f"silently ignores unknown params")
 
 
+
+        what = path
+        if params:
+            what += f" filtered by {', '.join(sorted(params))}"
+
+
         size = min(self.page_size, max_records)
         rows: list[dict] = []
         api_total = 0
         page = 0
+        out_of_time = False
         while True:
             q = dict(params)
             q.update({"size": size, "page": page})
             if sort:
                 q.update(sort)
-            payload = self.client.get_json(path, params=q)
+            try:
+                payload = self.client.get_json(path, params=q)
+            except OutOfTime:
+                if not rows:
+                    raise
+                out_of_time = True
+                break
             api_total = (payload.get("page") or {}).get("totalElements", 0)
-            route_total = self._route_total(path)
-            if page == 0 and params and path in WHOLE_TABLE_GUARDED \
-                    and route_total > 0 and api_total >= 0.9 * route_total:
-                raise FilterIgnored(
-                    f"{path} {params}: the filtered total ({api_total}) is "
-                    f"~the whole table ({route_total}) — the "
-                    f"API ignored the filter; refusing to return unrelated "
-                    f"rows as matches")
+            if page == 0 and params and path in WHOLE_TABLE_GUARDED:
+                route_total = self._route_total(path)
+                if api_total >= 0.9 * route_total:
+                    verdict = (
+                        f"~the whole table ({route_total}) — the API ignored "
+                        f"the filter; refusing to return unrelated rows as "
+                        f"matches"
+                        if path in self._route_totals else
+                        f"near or over the table's assumed minimum size "
+                        f"({route_total}; its live size was unavailable) — "
+                        f"the API probably ignored the filter, so no rows are "
+                        f"returned")
+                    raise FilterIgnored(
+                        f"{what}: the filtered total ({api_total}) is "
+                        f"{verdict}; try again later")
             batch = (payload.get("_embedded") or {}).get(embed_key, [])
             rows.extend(batch)
             wanted = min(api_total, max_records)
@@ -208,8 +253,9 @@ class GwasCatalog:
 
 
                 raise CountMismatch(
-                    f"{path} {params}: walked {len(rows)} rows but the API "
-                    f"reports totalElements={api_total}")
+                    f"{what}: the rows served ({len(rows)}) do not match the "
+                    f"API's total ({api_total}), so no rows are returned; try "
+                    f"again later")
             if page >= MAX_PAGES - 1:
                 break
             page += 1
@@ -217,9 +263,22 @@ class GwasCatalog:
         truncated = api_total > len(kept)
         if not truncated and len(kept) != api_total:
             raise CountMismatch(
-                f"{path} {params}: walked {len(kept)} rows but the API "
-                f"reports totalElements={api_total}")
-        return kept, api_total, truncated
+                f"{what}: the rows served ({len(kept)}) do not match the "
+                f"API's total ({api_total}), so no rows are returned; try "
+                f"again later")
+        head = {"api_total": api_total, "returned": len(kept),
+                "truncated": truncated}
+        if out_of_time:
+            whole = min(api_total, max_records, MAX_PAGES * size)
+            head["stopped_for_time"] = (
+                f"This search ran out of time after {len(kept)} of the {whole} "
+                f"records it would have returned, because the GWAS Catalog, or "
+                f"the network to it, was slow or failing. These are "
+                + ("the most significant ones, in order." if sort else
+                   "an arbitrary part of the matches; the rest may matter as much.")
+                + " A larger max_records will not get more: use these rows, or "
+                  "try again later.")
+        return kept, head
 
 
 
@@ -227,22 +286,17 @@ class GwasCatalog:
                      ) -> dict[str, Any]:
         """Association rows for exactly the given known-good v2 filters,
         server-sorted by p-value ascending."""
-        rows, total, truncated = self._walk(
+        rows, head = self._walk(
             "/associations", "associations", filters, max_records,
             sort={"sort": "p_value", "direction": "asc"})
-        return {"api_total": total, "returned": len(rows),
-                "truncated": truncated,
-                "associations": [flatten_association(r) for r in rows]}
+        return {**head, "associations": [flatten_association(r) for r in rows]}
 
 
 
     def studies(self, filters: dict[str, Any], max_records: int
                 ) -> dict[str, Any]:
-        rows, total, truncated = self._walk(
-            "/studies", "studies", filters, max_records)
-        return {"api_total": total, "returned": len(rows),
-                "truncated": truncated,
-                "studies": [flatten_study(r) for r in rows]}
+        rows, head = self._walk("/studies", "studies", filters, max_records)
+        return {**head, "studies": [flatten_study(r) for r in rows]}
 
     def study(self, accession_id: str) -> dict[str, Any]:
         return flatten_study(
@@ -253,9 +307,8 @@ class GwasCatalog:
             f"/single-nucleotide-polymorphisms/{_seg(rs_id)}"))
 
     def search_traits(self, query: str, max_records: int) -> dict[str, Any]:
-        rows, total, truncated = self._walk(
+        rows, head = self._walk(
             "/efo-traits", "efo_traits", {"trait": query}, max_records)
         out = [flatten_efo_trait(r) for r in rows]
         out.sort(key=lambda t: (t["efo_trait"] or "", t["efo_id"] or ""))
-        return {"api_total": total, "returned": len(out),
-                "truncated": truncated, "efo_traits": out}
+        return {**head, "efo_traits": out}

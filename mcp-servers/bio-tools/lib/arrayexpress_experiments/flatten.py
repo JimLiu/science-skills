@@ -13,8 +13,9 @@ array designs — order is not meaningful in the source).
 from __future__ import annotations
 
 import json
-import urllib.parse
 from typing import Any, Iterator
+
+from mcp_servers_common.pathseg import seg
 
 from .client import BioStudiesClient
 
@@ -255,7 +256,7 @@ def fetch_experiment(
     With ``return_raw=True`` returns ``(record, raw_study_json)``.
     """
     client = client or BioStudiesClient()
-    raw = client.get_json(f"studies/{urllib.parse.quote(str(accession), safe='')}")
+    raw = client.get_json(f"studies/{seg(accession)}")
     record = flatten_study(raw)
     if return_raw:
         return record, raw

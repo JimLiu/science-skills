@@ -121,7 +121,8 @@ def clingen_actionability(gene: str | None = None, context: str = "both") -> dic
     return _clingen().actionability(gene=gene, context=context)
 
 
-@mcp.tool(annotations=READ_ONLY)
+
+@mcp.tool(annotations=READ_ONLY, blank_as_absent={"gene", "caid", "hgvs"})
 def clingen_variant_classifications(gene: str | None = None,
                                     caid: str | None = None,
                                     hgvs: str | None = None) -> dict:

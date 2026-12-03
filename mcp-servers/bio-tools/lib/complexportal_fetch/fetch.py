@@ -1,6 +1,8 @@
 """Public API: fetch complexes by CPX accession, search complexes by participant."""
 from __future__ import annotations
 
+from mcp_servers_common.pathseg import seg
+
 from .client import ComplexPortalClient, NotFoundError
 from .parse import parse_complex, parse_search_element, complex_ac_sort_key
 
@@ -39,9 +41,16 @@ def fetch_complexes(complex_acs: list[str], client: ComplexPortalClient | None =
     try:
         for ac in ordered:
             try:
-                records.append(parse_complex(client.get_complex(ac)))
+                seg(ac)
+            except ValueError:
+                not_found.append(ac)
+                continue
+            try:
+                raw = client.get_complex(ac)
             except NotFoundError:
                 not_found.append(ac)
+                continue
+            records.append(parse_complex(raw))
         return {"records": records, "not_found": not_found}
     finally:
         if own:

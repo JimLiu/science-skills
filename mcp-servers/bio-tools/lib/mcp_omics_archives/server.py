@@ -21,7 +21,6 @@ fleet packages.
 from __future__ import annotations
 
 import re
-import urllib.parse
 from functools import lru_cache
 from typing import Any
 
@@ -45,10 +44,12 @@ from arrayexpress_experiments import (
     search_experiments,
 )
 from geo_meta import fetch_series_batch, search_series
+from geo_meta.core import PartialBatchError
 from metabolights_meta import (
     MetaboLightsNotFoundError,
-    extract_study_metadata,
+    fetch_study_payload,
     get_study_files,
+    is_mtbls_accession,
     list_public_studies,
     search_data_files,
 )
@@ -228,7 +229,9 @@ def geo_search_series(term: str, retmax: int = 500) -> dict[str, Any]:
 
 
     reject_blank(term=term)
-    return search_series(term, client=_geo_client(), retmax=retmax)
+    client = _geo_client()
+    with client.call_budget():
+        return search_series(term, client=client, retmax=retmax)
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -246,9 +249,27 @@ def geo_get_series(accessions: list[str]) -> dict[str, Any]:
     *header* requests per series (2 + 2·N requests, NCBI-paced). Data tables
     and platform annotation tables are never downloaded. Large single-cell
     series (hundreds of samples) produce large records — batch accordingly.
+
+    Returns n_requested, records (one per series fetched) and not_processed.
+    When the call runs out of time partway, not_processed lists the series
+    left for a later call and note says why.
     """
-    records = fetch_series_batch(accessions, client=_geo_client())
-    return {"n_requested": len(accessions), "records": records}
+    client = _geo_client()
+    with client.call_budget():
+        try:
+            return {"n_requested": len(accessions), "not_processed": [],
+                    "records": fetch_series_batch(accessions, client=client)}
+        except PartialBatchError as partial:
+            done, left = len(partial.records), len(partial.not_processed)
+            return {
+                "n_requested": len(accessions),
+                "note": (f"Only {done} of {done + left} series "
+                         f"{'was' if done == 1 else 'were'} fetched; the rest "
+                         "are in not_processed, to ask for in a later call. "
+                         f"{partial}"),
+                "not_processed": partial.not_processed,
+                "records": partial.records,
+            }
 
 
 
@@ -306,13 +327,18 @@ def metabolights_get_studies(
     records: list[dict[str, Any]] = []
     not_found: list[str] = []
     for acc in unique:
+
+
+
+
+        if not is_mtbls_accession(acc):
+            not_found.append(acc)
+            continue
         try:
-            payload = client.get_json(
-                f"studies/public/study/{urllib.parse.quote(acc, safe='')}")
+            payload, record = fetch_study_payload(acc, client=client)
         except MetaboLightsNotFoundError:
             not_found.append(acc)
             continue
-        record = extract_study_metadata(payload)
         content = payload.get("content") or {}
         record["protocols"] = marshal.metabolights_protocols(content)
         if include_samples:

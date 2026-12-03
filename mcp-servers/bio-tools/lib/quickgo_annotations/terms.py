@@ -1,7 +1,7 @@
 """GO term metadata lookup via /ontology/go/terms/{ids} (batched)."""
 from __future__ import annotations
 
-from urllib.parse import quote
+from mcp_servers_common.pathseg import seg
 
 from .client import QuickGOClient
 
@@ -19,8 +19,8 @@ def fetch_term_metadata(client: QuickGOClient, go_ids: list[str],
     out: dict[str, dict] = {}
     for start in range(0, len(ids), chunk_size):
         chunk = ids[start:start + chunk_size]
-        seg = ','.join(quote(str(i), safe=':') for i in chunk)
-        payload = client.get_json(f"/ontology/go/terms/{seg}", {})
+        ids_segment = ','.join(seg(i, safe=':') for i in chunk)
+        payload = client.get_json(f"/ontology/go/terms/{ids_segment}", {})
         for r in payload.get("results", []):
             out[r["id"]] = {
                 "id": r["id"],

@@ -117,17 +117,35 @@ back is removed entirely, but where you left files behind (a selective
 `outputs` manifest's unselected files, over-cap leftovers) the host can't
 know whether one of them is your next job's input, so it prunes the workdir
 down to exactly those keepers and leaves them at their original paths (a
-recoverable failed harvest is kept whole for the same reason). Those
-surviving workdirs are named under `CloseReport.preserved_workdirs` — chain
-from them, then remove them yourself with
-`c.call_command('rm -rf <workdir>', intent=...)` once the chain is done,
-since only you know when they've stopped being useful. Hand back the report
+recoverable failed harvest is kept whole, and so is the workdir of a job that
+brought back no file when the host's list of it may have been incomplete: such a
+workdir may still hold results, so look there before you remove it). A job that
+has ended but isn't fetched yet is named under `deferred_harvesting`: its results
+come first, and then its workdir goes. A cancelled job's workdir can stay too,
+where the job ended by itself. A closed or cancelled job that may still be running
+is named in the hint only (its stop may not have reached the host): never remove its
+workdir, close it again in a minute, or once the host answers. If it is named again
+then, ask the user to look on the host whether it still runs. The other
+surviving workdirs are named under `CloseReport.preserved_workdirs`. Where the hint
+says that results may not have been fetched, look first
+(`c.call_command('ls -la <workdir>', intent=...)`; `host.compute.ledger()` names the
+folder of a job that ended in the last 24 hours) and `c.download()` what the user needs;
+chain from the others. Then remove
+them yourself with `c.call_command('rm -rf <workdir>', intent=...)` once the chain
+is done, since only you know when they've stopped being useful. A Slurm job's workdir
+is kept whole while Slurm still has the job or can't be asked, and the job is
+named under `kept_for_slurm`: never remove that one — a job shown as ended
+may be back in the queue and needs its files (one whose record has no valid Slurm job
+id stays: remove it only once `squeue -a` on the host, with no `SQUEUE_*` environment
+variables set, shows that no such job is left). Close again in a minute, or once the
+host can be reached and `squeue` and `squeue -a` work there; to stop a job that Slurm still has,
+run `scancel` with its Slurm job id on the host and close again. Hand back the report
 verbatim.
 
 If your kernel was reaped mid-run and you no longer hold `c` or `job`,
 don't retype the submit from scrollback and don't guess whether it went
-through: `host.compute.ledger()` lists every job this conversation owns
-(with its state), and `host.compute.create('<target>').attach_job(job_id)`
+through: `host.compute.ledger()` lists every job of this conversation that hasn't
+ended, or ended in the last 24 hours (with its state), and `host.compute.create('<target>').attach_job(job_id)`
 re-attaches by id — the host checks the id exists and is yours before
 handing the Job back.
 
@@ -175,7 +193,10 @@ about five minutes past `run_timeout_s` (slack counted from submit, so queue
 time is part of it) and lands as `state == 'failed'` — `res.exit_code == 124`
 (the remote `timeout` fired) or `res.error_kind == 'timeout_ceiling'` (the
 host cancelled it) is what tells that shape apart from an ordinary crash, and
-its partial outputs are already harvested. Resubmit with a larger
+its partial outputs are already harvested. A Slurm job can end as
+`timeout_ceiling` though it finished, if Slurm could not be asked at its
+limit: `res.message` then says so, and the result's `system_hint` says what
+the job's own status file says. Resubmit with a larger
 `run_timeout_s` only if the work was genuinely cut short. There is no
 `state == 'timed_out'` and no `JobTimedOut` on ssh, so don't branch on them
 here. A tool failure (the science tool ran but errored on
@@ -183,6 +204,15 @@ inputs) may be a bad flag or bad input data; one `c.call_command()` to inspect
 the log usually says which. Infrastructure-fix retries are cheap on a short
 smoke test and expensive on a long allocation, so after two failed submits on
 the same job, ask before a third.
+
+The app's own SSH connection no longer opens the port, tunnel and X11 forwards that
+the user's ssh config names. A command or job that relies on one fails with
+`connection refused` (a proxy on the user's computer, say) or `cannot open
+display`: tell the user that, for a port, they can keep `ssh` to the host open in
+a terminal. Another host entry that goes through such a forward (by its
+ProxyCommand, say) fails to connect, often only with `Connection closed by UNKNOWN
+port 65535`: there the user keeps `ssh` to the entry that names the forward open
+in a terminal, or changes the other to `ProxyJump`.
 
 Failures raise typed exceptions — every leaf under `host.compute.Error`
 carries `.kind`, `.retryable`, and a `.next_step` line, and still catches
@@ -212,7 +242,13 @@ part of the command string. The script runs under `bash -eo pipefail`. If you
 background subprocesses,
 `wait` alone returns 0 regardless of their exit codes — capture each pid and
 `wait $pid` (or `wait -n` in a loop) so a failing branch surfaces as a non-zero
-`exit_code`. `job.cancel()` sends SIGTERM to the process group; a child that
+`exit_code`. `job.cancel()` sends SIGTERM to the process group, and for a job that has
+ended on the host but isn't fetched yet returns `noop`, reason `harvesting`: its
+results are fetched. If the reply says that the stop may not have reached the host,
+close just that job once the host answers
+(`host.compute('<target>').close(job_ids=[job_id])`): that asks the host, and stops
+the job again if it runs (not one whose login has no `awk` or `/proc`: the reply says so).
+A child that
 ignores TERM or re-`setsid`s won't be reached, so don't daemonize inside the
 script. cwd is a fresh per-job workdir under scratch — inputs stage flat
 there as `./<dst>`. `dst` is a bare filename (no `/` — rejected at submit),
@@ -250,7 +286,19 @@ which is exactly how you park a large asset (a BAM, a trajectory) for the
 next job to chain from: leave it out of `outputs`, then pass
 `inputs=[{'src': f"ssh://<target>{res['remote_workdir']}/<path>"}]` to the
 next `submit_job`. Nothing lists the unnamed file — you wrote it, so you
-know where it is. `exclude=['work/**', '*.tmp']` subtracts globs from
+know where it is. A staged input that the script writes over does not come back,
+whether `outputs` names it or not (an input that `exclude` names is dropped): it
+stays in the workdir, named in `left_on_remote` (`reason:'changed_input'`), and
+`close()` keeps it there (where the host does not show that it changed,
+`harvest_errors` says so instead). It may be cut short even where the job shows
+success (a killed step, a full disk on the host). So have the script write its
+result under a new name; or `c.download()` it by its path (the `uri` without
+`ssh://<target>`; a second download of that name replaces the first), and before
+you save it over any original (the file it was staged from, or one in a shared
+folder), compare the two and keep a copy of the original. Chaining it by its
+`ssh://` URI links that only copy, so a job that writes it in place writes into
+it.
+`exclude=['work/**', '*.tmp']` subtracts globs from
 whatever would come back (drop scratch out of a broad `outputs`, or trim the
 everything-default); an excluded file appears in no list.
 `transfer_limits={'max_file_mb': 500, 'max_total_mb': 2000}` is a size
@@ -258,13 +306,13 @@ budget for the same reason the transfer is worth bounding at all — a
 multi-GB pull would stall your wake-up and fill the workspace, so an
 over-budget file is left where it is and named in `left_on_remote`
 (`reason:'over_cap'`, with an `ssh://<target>/<abs>` URI ready to feed a
-later `inputs`); the total budget trims smallest-first so the most files
-come back. That protection is on even when you set nothing: any single file
-over ~100 MB stays behind by default (`reason:'threshold'`), and
-`max_file_mb` is how you move that bar deliberately when you do want a big
-file locally. `left_on_remote` is only ever the *involuntary* leftovers
-(caps, threshold, `harvest_failed`), each a chainable `ssh://` URI, or a
-target for `c.call_command(f'head -c 4096 {shlex.quote(path)}', intent=...)`
+later `inputs`); the total budget keeps the smallest files first, so the most
+files come back. That protection is on even when you set nothing: any single
+file over ~100 MB stays behind by default (`reason:'threshold'`), and `max_file_mb` is how you move
+that bar deliberately when you do want a big file locally. `left_on_remote` is
+only ever the *involuntary* leftovers
+(caps, threshold, `harvest_failed`, a changed input), each a chainable
+`ssh://` URI, or a target for `c.call_command(f'head -c 4096 {shlex.quote(path)}', intent=...)`
 to peek; `c.download()` it only when you or the user actually need the bytes
 locally — it's link-rate-slow and the file is already where the next job
 needs it. `run_timeout_s` is the one run clock (integer seconds); omitted,

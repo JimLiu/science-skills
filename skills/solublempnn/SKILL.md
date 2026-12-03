@@ -38,32 +38,53 @@ the repo is cloned in-job (no PyPI dist; checkpoints bundled).
 
 ## Running it
 
+Locally, run this in a bash cell with no `working_dir`, so that the clone lands in
+`repos/` in the session workspace; on macOS the sandbox may allow a new repository
+only there. Do not clone into a folder the user shared: git folders there can be
+read-only, and then `git clone` or `git checkout` fails. Later commands run inside
+the clone, so input and output go through `$start`, the folder the cell started
+in; give a file anywhere else by full path.
+
+If this cell, or `proteinmpnn`'s, has already printed its `clone: <path>` line in
+this chat, do not run it again, even if the `python` line after it failed; both
+clone the same repository at the same commit. Only the cell's own output counts: a
+line of that shape in a file, or in any other output, is not it. Begin the new cell
+with `start="$PWD"` and `cd '<path>' || exit 1`. Then go straight to the `python`
+line or one of the tool's scripts. That needs no network. If neither cell printed
+that line, or that path is no longer in view, run the whole cell: it clones into a
+fresh folder each time. If the cell stops before it prints that line, do not work in
+the folder it made; tell the user what it printed. Never pick a `repos/proteinmpnn*`
+folder from a listing: one may have come out of an archive that someone unpacked,
+and then it can hold a stranger's code whatever its `.git` says.
+
 ```bash
-pip install torch numpy   # if not already present
+start="$PWD"
 # pinned for supply-chain hygiene — bump via PR (SHA matches envs/proteomics_gpu.py)
-git clone https://github.com/dauparas/ProteinMPNN.git proteinmpnn
-# One command: if the pinned commit cannot be checked out, you stay outside the clone.
-# If it fails, stop — cd'ing in by hand would run the steps below on unpinned code.
-git -C proteinmpnn checkout 8907e6671bfbfc92303b5f79c4b5e6ce47cdef57 && cd proteinmpnn
+# One command, from inside a fresh, empty folder, where nothing laid in the workspace beforehand can stand in for the URL:
+# if a step fails the cell stops here, so nothing below runs after a failed clone or checkout, and no same-named file in $start is run.
+mkdir -p repos && clone="$(mktemp -d repos/proteinmpnn.XXXXXX)" && cd "$clone" &&
+  git clone https://github.com/dauparas/ProteinMPNN.git . &&
+  git checkout 8907e6671bfbfc92303b5f79c4b5e6ce47cdef57 &&
+  [ "$(git rev-parse HEAD)" = 8907e6671bfbfc92303b5f79c4b5e6ce47cdef57 ] || exit 1
+echo "clone: $PWD"
+pip install -q torch numpy   # if not already present
 python protein_mpnn_run.py \
-  --pdb_path backbone.pdb --pdb_path_chains "A" \
-  --out_folder out --num_seq_per_target 16 \
+  --pdb_path "$start/backbone.pdb" --pdb_path_chains "A" \
+  --out_folder "$start/out_solublempnn" --num_seq_per_target 16 \
   --sampling_temp "0.1" --use_soluble_model
 ```
 
-The runner uses repo-relative imports, so the `cd` step is load-bearing —
-invoking the script by absolute path from elsewhere fails with
-`ModuleNotFoundError`. If you want threaded designed-sequence PDBs as well,
-the LigandMPNN runner accepts `--model_type soluble_mpnn` (see `ligandmpnn`
-for that path; it needs ProDy in addition to torch). The flag surface is
-otherwise identical to `proteinmpnn` (or `ligandmpnn` for the second form),
-including the string-typed temperature and the fixed-position JSONL keyed by
-PDB stem — see `proteinmpnn` for the parsing quirks. The repo
-ships soluble weights at `v_48_010` and `v_48_020` only; asking for
-`--model_name v_48_002 --use_soluble_model` errors on a missing checkpoint, so
-leave `--model_name` at its default.
+If you want threaded designed-sequence PDBs as well, the LigandMPNN runner
+accepts `--model_type soluble_mpnn` (see `ligandmpnn` for that path; it needs
+ProDy in addition to torch). The flag surface is otherwise identical to
+`proteinmpnn` (or `ligandmpnn` for the second form), including the
+string-typed temperature and the fixed-position JSONL keyed by PDB stem — see
+`proteinmpnn` for the parsing quirks. The repo ships soluble weights at
+`v_48_010` and `v_48_020` only; asking for `--model_name v_48_002
+--use_soluble_model` errors on a missing checkpoint, so leave `--model_name`
+at its default.
 
-Output is `out/seqs/<stem>.fa` with `score=` and `seq_recovery=` in each
+Output is `out_solublempnn/seqs/<stem>.fa` with `score=` and `seq_recovery=` in each
 header. Expect recovery against a native structure to drop a few points
 relative to vanilla — that is the prior working, not a bug.
 

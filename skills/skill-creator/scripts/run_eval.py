@@ -252,13 +252,16 @@ def run_eval(
 
 
 
+
                 if e.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
                     print(
                         "ERROR: cannot write the trigger-probe command file "
-                        f"under {project_root}/.claude ({e}). The sandbox "
-                        "denies .claude writes by default; run outside the "
-                        "sandbox or grant .claude explicitly (L16). Aborting "
-                        "the eval rather than recording corrupted verdicts.",
+                        f"under {project_root}/.claude ({e}). Aborting the "
+                        "eval rather than recording corrupted verdicts. If "
+                        "this ran inside a sandbox, it cannot work there: "
+                        "whether to run it in a terminal outside the sandbox "
+                        "is the user's decision (see description optimization "
+                        "under Cowork-Specific Instructions in SKILL.md).",
                         file=sys.stderr,
                     )
                     executor.shutdown(wait=False, cancel_futures=True)

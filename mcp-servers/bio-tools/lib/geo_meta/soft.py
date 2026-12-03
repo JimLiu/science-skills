@@ -13,7 +13,7 @@ import re
 from typing import Iterable
 
 _ENTITY_RE = re.compile(r"^\^(?P<kind>[A-Z]+) = (?P<acc>\S+)\s*$")
-_ATTR_RE = re.compile(r"^!(?P<key>[^=]+?)\s*=\s*(?P<value>.*?)\s*$")
+_ATTR_RE = re.compile(r"^!(?P<key>[^=]+)=(?P<value>.*)$")
 
 
 def split_entities(soft_text: str) -> list[tuple[str, str, dict[str, list[str]]]]:
@@ -38,7 +38,10 @@ def split_entities(soft_text: str) -> list[tuple[str, str, dict[str, list[str]]]
             continue
         a = _ATTR_RE.match(line)
         if a:
-            current.setdefault(a.group("key"), []).append(a.group("value"))
+
+
+            key = a.group("key")
+            current.setdefault(key.rstrip() or key[0], []).append(a.group("value").strip())
     return entities
 
 

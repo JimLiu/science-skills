@@ -6,9 +6,9 @@ identifying User-Agent, retries with exponential backoff on 429/5xx/transport er
 from __future__ import annotations
 
 import time
-import urllib.parse
 
 import httpx
+from mcp_servers_common.pathseg import seg
 from mcp_servers_common.ratelimit import retry_after_seconds
 
 BASE_URL = "https://www.ebi.ac.uk/intact/complex-ws"
@@ -109,15 +109,15 @@ class ComplexPortalClient:
 
     def get_complex(self, complex_ac: str) -> dict:
         """Full single-complex record from /complex/{AC}."""
-        return self.get_json(f"complex/{urllib.parse.quote(complex_ac, safe='')}")
+        return self.get_json(f"complex/{seg(complex_ac)}")
 
     def get_complex_simplified(self, complex_ac: str) -> dict:
         """Reduced single-complex record from /complex-simplified/{AC} (used by the gate)."""
-        return self.get_json(f"complex-simplified/{urllib.parse.quote(complex_ac, safe='')}")
+        return self.get_json(f"complex-simplified/{seg(complex_ac)}")
 
     def get_export(self, complex_ac: str) -> dict:
         """MI-JSON export of a complex from /export/{AC} (used by the gate)."""
-        return self.get_json(f"export/{urllib.parse.quote(complex_ac, safe='')}")
+        return self.get_json(f"export/{seg(complex_ac)}")
 
     def search(self, query: str, first: int = 0, number: int | None = None,
                filters: str | None = None, facets: str | None = None) -> dict:
@@ -129,4 +129,4 @@ class ComplexPortalClient:
             params["filters"] = filters
         if facets:
             params["facets"] = facets
-        return self.get_json(f"search/{urllib.parse.quote(query, safe='')}", params=params)
+        return self.get_json(f"search/{seg(query)}", params=params)

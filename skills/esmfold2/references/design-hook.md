@@ -1,7 +1,13 @@
 # ESMFold2-Experimental* — design hook
 
-The four `biohub/ESMFold2-Experimental*` repos load as `ESMFold2ExperimentalModel`
-(separate class, `modeling_esmfold2_experimental.py`). Unlike `ESMFold2Model`,
+(Class and file names below are esm 3.4.0's; the behaviour described was
+observed on Biohub's former `transformers` fork, June 2026, and has not been
+re-checked on esm 3.4.0. Load these models offline, as SKILL.md's Usage block
+does, after adding their repositories to the `pins` in SKILL.md's "Pin the
+weights" block.)
+
+The four `biohub/ESMFold2-Experimental*` repos load as `EsmFold2ExperimentalModel`
+(separate class, `esm/models/esmfold2/experimental.py`). Unlike `EsmFold2Model`,
 its `forward()` is **not** `@torch.inference_mode()`-decorated and exposes a
 `res_type_soft` kwarg ("Used in design to provide a soft sequence input"):
 
@@ -27,5 +33,5 @@ RuntimeError: self and mat2 must have the same dtype, but got BFloat16 and Float
 ```
 
 The reference path is correct (the paper's design loop never calls it). The fused
-backend is only validated for release `ESMFold2Model` / `ESMFold2-Fast` via
+backend is only validated for release `EsmFold2Model` / `ESMFold2-Fast` via
 `builder.fold()`.

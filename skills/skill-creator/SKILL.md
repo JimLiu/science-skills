@@ -121,11 +121,13 @@ say "call `annotate_df(df)`" and the function already exists.
 
 Guidance:
 
-- Top-level definitions only: functions, imports, and literal constants —
+- Top-level definitions only: functions, imports (not of a module that runs as
+  a program: `x.__main__`, `antigravity`, or any module whose top-level package
+  is named `test` or `idlelib` in any letter case), and literal constants —
   top-level `class` statements and decorators are rejected by the validator
-  (define classes inside a factory function if needed). Code runs on
-  every skill load and on kernel restart — keep it idempotent and fast; no
-  network calls or heavy imports at module scope.
+  (define classes inside a factory function if needed). Code runs on every
+  skill load and on kernel restart — keep it idempotent and fast; no network
+  calls or heavy imports at module scope.
 - Default argument values must be literals — `def f(url=MY_CONSTANT)` gets
   the whole file rejected. Wrap constants with an explicit `is None` check:
   `def f(url=None):` then `if url is None: url = MY_CONSTANT`
@@ -150,8 +152,9 @@ Guidance:
   not for backing the sidecar.
 - Namespacing (how your helpers coexist with other skills'): each
   `kernel.py`/`kernel.R` runs in its own namespace, and its public names are
-  mirrored to the shared session — bare when no earlier-loaded skill owns
-  the name (first-owner-wins), and normally also under a stable qualified
+  mirrored to the shared session (in R behind all attached packages, so a
+  name that one of them has stays the package's) — bare when no earlier-loaded
+  skill owns the name (first-owner-wins), and normally also under a stable qualified
   alias (typically `<skill-slug>__<name>`; if even the alias name is
   squatted the load report says which form survives). If another skill
   already owns a
@@ -505,6 +508,8 @@ This step matters — bad eval queries lead to bad descriptions.
 
 ### Step 3: Run the optimization loop
 
+In a sandboxed session, do not run this: see description optimization under Cowork-Specific Instructions.
+
 Tell the user: "This will take some time — I'll run the optimization loop in the background and check on it periodically."
 
 Save the eval set to the workspace, then run in the background:
@@ -591,7 +596,10 @@ If you're in Cowork, the main things to know are:
 - Whether you're in Cowork or in Claude Code, after running tests, generate the eval viewer with `generate_review.py` (not your own hand-written HTML) before evaluating the outputs yourself or revising the skill. The human should see the outputs before the model self-corrects.
 - Feedback works differently: since there's no running server, the viewer's "Submit All Reviews" button will download `feedback.json` as a file. You can then read it from there (you may have to request access first).
 - Packaging works — `package_skill.py` just needs Python and a filesystem.
-- Description optimization (`run_loop.py` / `run_eval.py`) uses `claude -p` via subprocess, not a browser — but its trigger probe writes a command file under `<project>/.claude/commands/`, and sandboxed environments deny writes to `.claude` by default (it's in the sandbox write-deny registries; macOS raises EPERM, a read-only Linux grant raises EROFS, and on a writable Linux grant the probe lands in an in-sandbox tmpfs the host never sees — which can also hide the project's real `.claude` settings from the nested `claude -p`). In-sandbox eval needs an explicit `.claude` grant (L16); when the probe write errors, `run_eval.py` now fails loudly with a clear error rather than silently corrupting verdicts. Either way, please save it until you've fully finished making the skill and the user agrees it's in good shape.
+- Description optimization (`run_loop.py` / `run_eval.py`) uses `claude -p` via subprocess, not a browser — but its trigger probe writes a command file under `<project>/.claude/commands/`, and sandboxed environments deny writes to `.claude` by default (it's in the sandbox write-deny registries; macOS raises EPERM, a read-only Linux grant raises EROFS, and on a writable Linux grant of the project folder the probe lands in an in-sandbox tmpfs the host never sees — which can also hide the project's real `.claude` settings from the nested `claude -p`). Inside the sandbox the loop cannot give a correct result: tell the user so, and never move it to the host yourself. Running it in a terminal outside the sandbox, which needs Claude Code's `claude` there, is their decision. Do not ask for write access to `.claude`, or to a folder inside it, to make it run inside: on Linux that turns off the sandbox's protection there. When the write is refused, `run_eval.py` stops with an error rather than silently corrupting verdicts. Please save it until you've fully finished making the skill and the user agrees it's in good shape. Before they run it outside, tell them:
+  - It runs, as them, the code in the scripts folder of the folder it is started in. They should start it only in the app's own copy of this skill (in Claude Science, the `skills/skill-creator` folder under `<data dir>/runtime/<current version folder>`), never in the project, the draft skill's folder or any other folder this session could write.
+  - It runs `claude -p` with their normal permissions and no sandbox, and sends it the eval queries and, to improve the description, the draft's whole `SKILL.md`. They should use only an eval set they wrote or have read, and a draft they have read.
+  - Its probe files go into `.claude/commands/` in the nearest folder at or above the start folder that has a `.claude`, usually the home folder (where none has, in the start folder itself), and the queries run in that folder. A killed run leaves probe files behind, which Claude Code sessions there show as commands until deleted. Running it against the project instead would start `claude` in a folder this session can write.
 - **Updating an existing skill**: The user might be asking you to update an existing skill, not create a new one. Follow the update guidance in the claude.ai section above.
 
 ---

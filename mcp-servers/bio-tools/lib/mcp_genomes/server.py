@@ -14,6 +14,7 @@ API's own ``itemsReturned``/``maxItemsLimit`` fields.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import re
 from functools import lru_cache
@@ -95,18 +96,28 @@ def _require_cap(n: int, param: str) -> int:
 
 
 def _resolve_gene_id(symbol: str, species: str) -> dict:
-    """Symbol -> /lookup/symbol record (no retries: the caller chains a
-    second upstream request and must not stack retry budgets)."""
-    rec = _ensembl().lookup_symbol(species, symbol, max_retries=0)
+    """Symbol -> /lookup/symbol record; ValueError when no gene matches."""
+    rec = _ensembl().lookup_symbol(species, symbol)
     if rec is None:
         raise ValueError(f"no Ensembl gene found for symbol {symbol!r} "
                          f"in species {species!r}")
     return rec
 
 
+def _one_budget(tool):
+    """Run an Ensembl tool's requests inside one time budget
+    (EnsemblClient.call_budget)."""
+    @functools.wraps(tool)
+    def run(*args, **kwargs):
+        with _ensembl().call_budget():
+            return tool(*args, **kwargs)
+    return run
+
+
 
 
 @mcp.tool(annotations=READ_ONLY)
+@_one_budget
 def ensembl_lookup(query: str, species: str = DEFAULT_SPECIES,
                    expand: bool = False) -> dict:
     """Look up an Ensembl gene/transcript/protein by stable ID or a gene
@@ -144,6 +155,7 @@ def ensembl_lookup(query: str, species: str = DEFAULT_SPECIES,
 
 
 @mcp.tool(annotations=READ_ONLY)
+@_one_budget
 def ensembl_xrefs(stable_id: str, external_db: str | None = None) -> dict:
     """External cross-references of an Ensembl stable ID — the bridge from
     Ensembl gene/transcript IDs to HGNC, NCBI (EntrezGene), UniProt,
@@ -215,6 +227,7 @@ def _summarize_vep_result(raw: dict, max_consequences: int) -> dict:
 
 
 @mcp.tool(annotations=READ_ONLY)
+@_one_budget
 def ensembl_vep_variant(variant_id: str | None = None,
                         region: str | None = None,
                         allele: str | None = None,
@@ -271,6 +284,7 @@ def ensembl_vep_variant(variant_id: str | None = None,
 
 
 @mcp.tool(annotations=READ_ONLY)
+@_one_budget
 def ensembl_homology(gene_symbol: str | None = None,
                      gene_id: str | None = None,
                      homology_type: str = "orthologues",
@@ -328,6 +342,7 @@ def ensembl_homology(gene_symbol: str | None = None,
 
 
 @mcp.tool(annotations=READ_ONLY)
+@_one_budget
 def ensembl_sequence(stable_id: str | None = None,
                      region: str | None = None,
                      species: str = DEFAULT_SPECIES,
@@ -388,6 +403,7 @@ def ensembl_sequence(stable_id: str | None = None,
 
 
 @mcp.tool(annotations=READ_ONLY)
+@_one_budget
 def ensembl_overlap_region(region: str, feature: str = "gene",
                            species: str = DEFAULT_SPECIES,
                            max_features: int = 500) -> dict:

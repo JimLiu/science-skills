@@ -1,9 +1,9 @@
 # Building a Modal environment
 
 You're here because the env you need isn't in the `compute_details` ledger
-yet — first run on this workspace, or the env's definition changed in this
-release. The fix is one `compute_provider` cell, but it helps to understand
-why that cell runs where it does.
+yet (first run on this workspace), or because a job failed on the ledger's image
+and you're rebuilding it. The fix is one `compute_provider` cell, but it helps
+to understand why that cell runs where it does.
 
 
 ## Why a separate kernel
@@ -34,12 +34,14 @@ harder to reason about because they arrive intertwined.
 ## What `build_env()` does
 
 The bundled environments live in `envs/*.py` next to this file. Each is a
-plain Python module the env author has already run against real Modal: a
-`META` dict describing what's inside, a `build()` that returns the
-`modal.Image` chain plus the volumes and env-vars the job will want, and
-optionally a module-level `HYDRATE = ('bash', '-lc', '…')` tuple that does
-one-time weight downloads into a persistent volume. There's no spec to
-translate — the file *is* the SDK code.
+plain Python module that its author ran against real Modal when writing it
+(the final certificate step was added later and checked against the base
+images' certificate stores, not on Modal): a `META` dict describing what's
+inside, a `build()` that returns the `modal.Image` chain plus the volumes
+and env-vars the job will want, and optionally a module-level
+`HYDRATE = ('bash', '-lc', '…')` tuple that does one-time weight downloads
+into a persistent volume. There's no spec to translate — the file *is* the
+SDK code.
 
 `build_env(name)` is pre-bound in the `compute_provider` kernel alongside
 `modal` and `app`. It exec()s the named file, calls `build()`, builds the
@@ -58,9 +60,9 @@ print(r)
 ```
 
 `spec_sha` is the content hash of the env file — record it in the ledger
-and a future session can tell whether the cached image still matches what
-this binary ships. Pass `hydrate=True` to also run the env's weight
-download (idempotent — safe to re-run). `list_envs()` returns
+as a note of what the image was built from. Nothing compares it later. Pass
+`hydrate=True` to also run the env's weight download (idempotent — safe to
+re-run). `list_envs()` returns
 `{name: META}` for every bundled file, so it's the cheap way to find which
 env carries the packages you need.
 
@@ -123,7 +125,8 @@ If `'hydrate_error'` is in `r`, the image built fine but the weight
 download didn't — report `r['hydrate_error']` and re-run the hydrate before
 recording. Otherwise write the ledger block with the `compute_details`
 **tool** (a tool call, not a Python function — read `built_env.json` in a
-`repl` cell first if you need the values in hand):
+`repl` cell first if you need the values in hand). For a first build, append
+it:
 
 ```text
 compute_details({provider: 'modal', mode: 'append', text: """
@@ -134,6 +137,11 @@ volumes: <r['volumes']>
 egress: <space-joined r['egress_domains']>
 """})
 ```
+
+To record a rebuilt image, use `mode: 'replace'` instead. As `old_text`, pass the
+env's last `### env:` block (the one a bare name resolves to), from its
+`### env:` line to its last line, without the blank line after it. As `text`,
+pass the new block plus any free-text notes from the old one that still apply.
 
 The `egress:` line is `META['egress_domains']` written out
 space-separated. For a **bundled** env it is optional: name the env
@@ -153,9 +161,9 @@ resubmitting on a fresh handle — the sandbox that failed keeps the fence
 it was born with. SKILL.md's egress section is the authoritative
 reference for the merge, the card rows and the hints.
 
-This is the only state that survives the session. The next run reads it,
-sees the hash matches, and goes straight to `compute.create()` — no kernel
-card, no rebuild. Builds run on Modal's Linux infrastructure regardless of
+This is the only state that survives the session. The next run reads it
+and goes straight to `compute.create()` — no kernel card, no rebuild, and no
+check of the hash. Builds run on Modal's Linux infrastructure regardless of
 the user's OS, and layer pulls and pip downloads happen Modal-side, so the
 only egress this kernel itself makes is gRPC to Modal's control plane.
 That's also why `hydrate()` spins a short-lived CPU sandbox rather than
@@ -189,6 +197,20 @@ r = build_env('proteomics_gpu_tx448', path='./proteomics_gpu_tx448.py')
 
 
 For something genuinely new, `envs/proteomics_jax_gpu.py` is the reference shape.
+End the image the way the bundled files do, with their `_LEAVE_OUT_DISTRUSTED_CAS`
+step applied last: it removes the certificate authorities Claude Science never
+trusts from the image's system certificate store. When you build an image chain
+inline in a `compute_provider` cell instead (the examples further down are written
+that way and leave the step out), build it with `img = build_image(img)`, pre-bound
+there: it applies the step last, builds the image on this kernel's app and returns it
+(`img.object_id` is its id). The step expects a Debian or
+Ubuntu base that has the `ca-certificates` package, as the bundled recipes' bases
+do, or one that ships only the bundle file `/etc/ssl/certs/ca-certificates.crt`, as
+the micromamba images do; on a bare base, `apt_install("ca-certificates")` first. On
+a base with neither (a RHEL-family image with its store under `/etc/pki`, say) the
+step stops the build, and its message about contacting Anthropic support is written
+for the bundled files: on such a base, leave the step out (inline: `img.build(app)`)
+and tell the user the image keeps its base's certificate store.
 The contract is small: a top-level `META` dict, a `build(*, secrets={})`
 that returns `(modal.Image, {mount: Volume}, {env_var: value})`, and
 optionally a `HYDRATE = (argv...)` tuple — `build_env(hydrate=True)` runs

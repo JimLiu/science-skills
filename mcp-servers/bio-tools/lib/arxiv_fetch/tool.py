@@ -63,6 +63,9 @@ def parse_entry(entry: ET.Element) -> dict:
     metadata with null id fields — never a crash, never a silent drop.
     """
     abs_url = entry.findtext("atom:id", namespaces=NS) or ""
+    if abs_url.startswith("http://arxiv.org/abs/"):
+
+        abs_url = "https://" + abs_url.removeprefix("http://")
     versioned = abs_url.rsplit("/abs/", 1)[-1]
     m = _ID_VERSION.match(versioned) if versioned else None
     arxiv_id = m.group("id") if m else None

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from urllib.parse import quote
+from mcp_servers_common.pathseg import seg
 
 from .client import OLSClient, OLSError, OLSNotFoundError, double_encode_iri
 from .records import RELATIONS, TermRecord, parent_ref, record_from_v1
@@ -38,8 +38,8 @@ def _fetch_term_json(client: OLSClient, ontology: str, term_id: str) -> dict:
     """Fetch the raw v1 term JSON for a CURIE (``GO:0006281`` / ``GO_0006281``) or full IRI."""
     if term_id.startswith(("http://", "https://")):
         return client.get_json(
-            f"ontologies/{quote(str(ontology), safe='')}/terms/{double_encode_iri(term_id)}")
-    data = client.get_json(f"ontologies/{quote(str(ontology), safe='')}/terms",
+            f"ontologies/{seg(ontology)}/terms/{double_encode_iri(term_id)}")
+    data = client.get_json(f"ontologies/{seg(ontology)}/terms",
                            params={"obo_id": term_id})
     page = data.get("page", {})
     terms = data.get("_embedded", {}).get("terms", [])
@@ -78,7 +78,7 @@ def _paginate(client: OLSClient, path: str, page_size: int) -> tuple[list[dict],
 
 def get_term_parents(client: OLSClient, ontology: str, iri: str, page_size: int = DEFAULT_PAGE_SIZE) -> list[dict]:
     """Direct parents of a term as compact ``{curie, iri, label}`` references (sorted)."""
-    path = f"ontologies/{quote(str(ontology), safe='')}/terms/{double_encode_iri(iri)}/parents"
+    path = f"ontologies/{seg(ontology)}/terms/{double_encode_iri(iri)}/parents"
     try:
         raw_terms, _total = _paginate(client, path, page_size)
     except OLSNotFoundError:
@@ -122,7 +122,7 @@ def get_related_terms(
         raise ValueError(f"Unknown relation {relation!r}; expected one of {RELATIONS}")
     root_json = _fetch_term_json(client, ontology, term_id)
     root = record_from_v1(root_json)
-    path = (f"ontologies/{quote(str(ontology), safe='')}/terms/"
+    path = (f"ontologies/{seg(ontology)}/terms/"
             f"{double_encode_iri(root.iri)}/{relation}")
     raw_terms, total = _paginate(client, path, page_size)
 
